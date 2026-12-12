@@ -343,28 +343,31 @@ export class OsmCityTileManager {
     originLng: number,
     onStatus?: (status: TileLoadStatus) => void,
     excludeBbox?: { minLat: number; maxLat: number; minLng: number; maxLng: number },
+    compactMode = false,
   ) {
     this.resetOrigin(originLat, originLng);
 
     const center = latLngToTile(lat, lng, TILE_ZOOM);
     const baseKey = `${center.z}/${center.x}/${center.y}`;
-    const centerKey = `${baseKey}${excludeBbox ? ':ex' : ''}`;
+    const centerKey = `${baseKey}${excludeBbox ? ':ex' : ''}${compactMode ? ':c' : ''}`;
     if (centerKey === this.activeCenterKey && this.tiles.has(baseKey)) {
       return;
     }
     this.activeCenterKey = centerKey;
 
-    const offsets = [
-      [0, 0],
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-      [1, 1],
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-    ];
+    const offsets = compactMode
+      ? [[0, 0]]
+      : [
+          [0, 0],
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+          [1, 1],
+          [-1, -1],
+          [1, -1],
+          [-1, 1],
+        ];
     const n = Math.pow(2, TILE_ZOOM);
     const targets = offsets
       .map(([dx, dy]) => ({

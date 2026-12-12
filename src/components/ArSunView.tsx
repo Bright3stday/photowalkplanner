@@ -76,21 +76,39 @@ export function ArSunView({
     };
   }, []);
 
-  // Device orientation compass listener when enabled
+  // Device orientation compass listener when enabled (prefer absolute on Android Chrome)
   useEffect(() => {
     if (!sensorActive) return;
-    const onOrient = (e: DeviceOrientationEvent) => {
+    let receivedAbsolute = false;
+    const handleEvent = (e: DeviceOrientationEvent, isAbsoluteSource: boolean) => {
       const webkitHeading = (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
       if (typeof webkitHeading === 'number') {
-        onLookChange(normalizeHeadingDeg(webkitHeading), Math.max(-55, Math.min(75, (e.beta ?? 90) - 90)));
-      } else if (typeof e.alpha === 'number') {
+        onLookChange(
+          normalizeHeadingDeg(webkitHeading),
+          Math.max(-55, Math.min(75, (e.beta ?? 90) - 90)),
+        );
+        return;
+      }
+      if (isAbsoluteSource || e.absolute) {
+        receivedAbsolute = true;
+      } else if (receivedAbsolute) {
+        return;
+      }
+      if (typeof e.alpha === 'number') {
         const heading = normalizeHeadingDeg(360 - e.alpha);
-        const pitch = typeof e.beta === 'number' ? Math.max(-55, Math.min(75, e.beta - 90)) : cameraPitchDeg;
+        const pitch =
+          typeof e.beta === 'number' ? Math.max(-55, Math.min(75, e.beta - 90)) : cameraPitchDeg;
         onLookChange(heading, pitch);
       }
     };
+    const onOrient = (e: DeviceOrientationEvent) => handleEvent(e, false);
+    const onOrientAbs = (e: Event) => handleEvent(e as DeviceOrientationEvent, true);
+    window.addEventListener('deviceorientationabsolute', onOrientAbs);
     window.addEventListener('deviceorientation', onOrient);
-    return () => window.removeEventListener('deviceorientation', onOrient);
+    return () => {
+      window.removeEventListener('deviceorientationabsolute', onOrientAbs);
+      window.removeEventListener('deviceorientation', onOrient);
+    };
   }, [sensorActive, cameraPitchDeg, onLookChange]);
 
   // Draw AR canvas frame

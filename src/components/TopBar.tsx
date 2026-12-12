@@ -43,12 +43,12 @@ interface TopBarProps {
   onOpenLayerModal: () => void;
 }
 
-const VIEW_MODES: Array<{ id: ViewMode; label: string; icon: typeof Eye }> = [
-  { id: 'street', label: '3D Street', icon: Camera },
-  { id: 'aerial', label: '3D Aerial', icon: Mountain },
-  { id: 'split', label: 'Split Map', icon: MapIcon },
-  { id: 'ar', label: 'AR Sun', icon: Compass },
-  { id: 'vr', label: 'VR 360°', icon: Glasses },
+const VIEW_MODES: Array<{ id: ViewMode; label: string; shortLabel: string; icon: typeof Eye }> = [
+  { id: 'street', label: '3D Street', shortLabel: 'Street', icon: Camera },
+  { id: 'aerial', label: '3D Aerial', shortLabel: 'Aerial', icon: Mountain },
+  { id: 'split', label: 'Split Map', shortLabel: 'Split', icon: MapIcon },
+  { id: 'ar', label: 'AR Sun', shortLabel: 'AR', icon: Compass },
+  { id: 'vr', label: 'VR 360°', shortLabel: 'VR', icon: Glasses },
 ];
 
 export function TopBar({
@@ -73,6 +73,7 @@ export function TopBar({
   const [results, setResults] = useState<GeocodingResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const presetsWrapRef = useRef<HTMLDivElement | null>(null);
@@ -114,7 +115,7 @@ export function TopBar({
   }, [query]);
 
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
+    const onDocPointerDown = (e: PointerEvent) => {
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
         setResults([]);
       }
@@ -122,8 +123,8 @@ export function TopBar({
         setPresetsOpen(false);
       }
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('pointerdown', onDocPointerDown);
+    return () => document.removeEventListener('pointerdown', onDocPointerDown);
   }, []);
 
   const dataSourceBadge =
@@ -166,7 +167,10 @@ export function TopBar({
       </div>
 
       {/* Location & Joo Chiat Landmark Search */}
-      <div ref={searchWrapRef} className="topbar-search-wrap">
+      <div
+        ref={searchWrapRef}
+        className={`topbar-search-wrap ${mobileSearchOpen ? 'is-mobile-open' : ''}`}
+      >
         <div className="search-input-box">
           <Search size={14} className="search-input-icon" />
           <input
@@ -185,14 +189,18 @@ export function TopBar({
             }}
             aria-label="Search location"
           />
-          {(query || searching) && (
+          {(query || searching || mobileSearchOpen) && (
             <button
               type="button"
               className="search-clear-btn"
               onClick={() => {
-                setQuery('');
-                setResults([]);
-                setSearching(false);
+                if (!query && mobileSearchOpen) {
+                  setMobileSearchOpen(false);
+                } else {
+                  setQuery('');
+                  setResults([]);
+                  setSearching(false);
+                }
               }}
               aria-label="Clear search"
             >
@@ -217,6 +225,7 @@ export function TopBar({
                       onSelectLandmark(lm);
                       setQuery('');
                       setResults([]);
+                      setMobileSearchOpen(false);
                     }}
                   >
                     <span className="dropdown-item-title" style={{ color: '#f2a93b' }}>
@@ -250,6 +259,7 @@ export function TopBar({
                       onSelectLocation(r);
                       setQuery('');
                       setResults([]);
+                      setMobileSearchOpen(false);
                     }}
                   >
                     <span className="dropdown-item-title">{r.shortName}</span>
@@ -275,14 +285,26 @@ export function TopBar({
               onClick={() => onSelectViewMode(m.id)}
             >
               <Icon size={13} />
-              <span>{m.label}</span>
+              <span className="mode-label-full">{m.label}</span>
+              <span className="mode-label-short">{m.shortLabel}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Right Controls: Joo Chiat Walks + Hotspots + Hybrid Source + Right Drawer Toggle */}
+      {/* Right Controls: Search (mobile) + Joo Chiat Walks + Hotspots + Hybrid Source + Right Drawer Toggle */}
       <div className="topbar-actions">
+        <button
+          id="mobile-search-toggle-btn"
+          type="button"
+          className={`icon-btn mobile-search-trigger ${mobileSearchOpen ? 'is-active' : ''}`}
+          onClick={() => setMobileSearchOpen((v) => !v)}
+          aria-label="Toggle location search"
+          title="Search Joo Chiat or anywhere"
+        >
+          <Search size={15} />
+        </button>
+
         <div ref={presetsWrapRef} style={{ position: 'relative' }}>
           <button
             id="curated-walks-btn"
@@ -360,7 +382,7 @@ export function TopBar({
           title="3D City Source & Google Maps Hybrid Layer"
         >
           <Layers size={13} />
-          <span>{dataSourceBadge}</span>
+          <span className="layer-badge-label">{dataSourceBadge}</span>
         </button>
 
         <button

@@ -723,3 +723,104 @@
   font-size: 11px;
   color: var(--text-primary);
 }
+
+.mode-label-short,
+.mobile-search-trigger,
+.dock-date-toggle,
+.dist-short {
+  display: none;
+}
+
+.dock-date-toggle {
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-hairline);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dock-date-toggle.is-active {
+  color: var(--accent-gold);
+  border-color: rgba(242, 169, 59, 0.45);
+  background: rgba(242, 169, 59, 0.14);
+}
+
+@media (max-width: 920px) {
+  .mode-label-full,
+  .layer-badge-label,
+  .dist-full {
+    display: none;
+  }
+
+  .mode-label-short,
+  .dist-short {
+    display: inline;
+  }
+
+  .mobile-search-trigger,
+  .dock-date-toggle {
+    display: inline-flex;
+  }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .pill-btn {
+    padding: 5px 8px;
+    min-height: 32px;
+  }
+
+  .dock-play-btn {
+    height: 30px;
+    padding: 0 8px;
+  }
+
+  .dock-time-readout {
+    min-width: 52px;
+    font-size: 12px;
+  }
+
+  .dock-date-row {
+    display: none;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px;
+    padding-top: 2px;
+  }
+
+  .dock-date-row.is-mobile-open {
+    display: flex;
+  }
+
+  .dock-date-controls {
+    flex-wrap: wrap;
+  }
+
+  .solar-band-input::-webkit-slider-thumb {
+    width: 18px;
+    height: 22px;
+  }
+
+  .solar-band-input::-moz-range-thumb {
+    width: 18px;
+    height: 22px;
+  }
+
+  .precision-slider::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+  }
+
+  .precision-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
+}

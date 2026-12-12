@@ -1,4 +1,5 @@
 import {
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Footprints,
@@ -7,6 +8,7 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { RouteStop, SunTelemetry, WalkTimeline } from '../types/photowalk.ts';
 import { formatUtcOffset } from '../utils/geo.ts';
 import { getStopProgress01 } from '../utils/routeTimeline.ts';
@@ -42,6 +44,17 @@ const SEASONAL_QUICK = [
   { label: 'Dec Sol', monthDay: '12-21' },
 ];
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatShortDate(dateStr: string): string {
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  const m = Number(parts[1]);
+  const d = Number(parts[2]);
+  const mon = SHORT_MONTHS[m - 1];
+  return mon && Number.isFinite(d) ? `${mon} ${d}` : dateStr;
+}
+
 export function TimeWalkDock({
   dateStr,
   minutesOfDay,
@@ -60,6 +73,8 @@ export function TimeWalkDock({
   onToggleSolarPlay,
   onSelectStop,
 }: TimeWalkDockProps) {
+  const [mobileDateOpen, setMobileDateOpen] = useState(false);
+
   const gradientCss = getDailyLightGradientCss(telemetry.sunTimes);
   const year = dateStr.slice(0, 4) || '2026';
 
@@ -92,9 +107,10 @@ export function TimeWalkDock({
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 22, height: 22 }}
+            style={{ width: 24, height: 24 }}
             onClick={() => onSelectStop(Math.max(0, activeStopIndex - 1))}
             title="Previous stop"
+            aria-label="Previous stop"
           >
             <SkipBack size={12} />
           </button>
@@ -125,15 +141,21 @@ export function TimeWalkDock({
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 22, height: 22 }}
+            style={{ width: 24, height: 24 }}
             onClick={() => onSelectStop(Math.min(stops.length - 1, activeStopIndex + 1))}
             title="Next stop"
+            aria-label="Next stop"
           >
             <SkipForward size={12} />
           </button>
 
           <div className="dock-time-readout mono" style={{ fontSize: 11, color: '#3eb489' }}>
-            {currentDistKm}/{totalDistKm}km
+            <span className="dist-full">
+              {currentDistKm}/{totalDistKm}km
+            </span>
+            <span className="dist-short">
+              {activeStopIndex + 1}/{stops.length}
+            </span>
           </div>
         </div>
       )}
@@ -187,6 +209,18 @@ export function TimeWalkDock({
           />
         </div>
 
+        <button
+          id="mobile-date-toggle-btn"
+          type="button"
+          className={`dock-date-toggle mono ${mobileDateOpen ? 'is-active' : ''}`}
+          onClick={() => setMobileDateOpen((v) => !v)}
+          aria-label="Toggle date and season controls"
+          title="Select date or solstice"
+        >
+          <Calendar size={11} />
+          <span>{formatShortDate(dateStr)}</span>
+        </button>
+
         <div className="dock-time-readout mono">
           <span className="badge-dot" style={{ background: telemetry.phase.color }} />
           <span>{formatMinutesHHMM(minutesOfDay)}</span>
@@ -194,7 +228,7 @@ export function TimeWalkDock({
       </div>
 
       {/* Date & Seasonal Quick Controls */}
-      <div className="dock-date-row">
+      <div className={`dock-date-row ${mobileDateOpen ? 'is-mobile-open' : ''}`}>
         <div className="dock-date-controls">
           <button
             type="button"

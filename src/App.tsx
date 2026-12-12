@@ -4,6 +4,7 @@ import { ArSunView } from './components/ArSunView.tsx';
 import { GoogleApiModal } from './components/GoogleApiModal.tsx';
 import { GoogleStreetViewHud } from './components/GoogleStreetViewHud.tsx';
 import { Map2DPanel } from './components/Map2DPanel.tsx';
+import { MobileWalkControls } from './components/MobileWalkControls.tsx';
 import { RouteSidebar } from './components/RouteSidebar.tsx';
 import { Scene3D } from './components/Scene3D.tsx';
 import { TelemetryPanel } from './components/TelemetryPanel.tsx';
@@ -26,7 +27,7 @@ import type {
   TileLoadStatus,
   ViewMode,
 } from './types/photowalk.ts';
-import { bearingDeg } from './utils/geo.ts';
+import { bearingDeg, DEG2RAD, enuToLatLng, latLngToEnu } from './utils/geo.ts';
 import {
   buildWalkTimeline,
   exportWalkToGpx,
@@ -91,9 +92,18 @@ export function App() {
   const [googleApiKey, setGoogleApiKey] = useState(() => getStoredGoogleApiKey());
   const [layerModalOpen, setLayerModalOpen] = useState(false);
 
+  const [viewport, setViewport] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  const isMobile = viewport.width <= 920;
+  const isShortMobile = isMobile && viewport.height <= 520;
+
   const [leftOpen, setLeftOpen] = useState(() => window.innerWidth > 920);
   const [rightOpen, setRightOpen] = useState(() => window.innerWidth > 920);
   const [dropMode, setDropMode] = useState(false);
+  const [mobileHintVisible, setMobileHintVisible] = useState(() => window.innerWidth <= 920);
+  const walkInputRef = useRef<{ forward: number; right: number }>({ forward: 0, right: 0 });
 
   const [isPlayingWalk, setIsPlayingWalk] = useState(false);
   const [isPlayingSolar, setIsPlayingSolar] = useState(false);
@@ -106,6 +116,18 @@ export function App() {
   });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile || !mobileHintVisible) return;
+    const t = window.setTimeout(() => setMobileHintVisible(false), 4500);
+    return () => window.clearTimeout(t);
+  }, [isMobile, mobileHintVisible]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -190,9 +212,39 @@ export function App() {
       if (syncSunToRoute && timeline.stops[idx]) {
         setMinutesOfDay(timeline.stops[idx].arriveMinutes);
       }
+      if (isMobile) {
+        setLeftOpen(false);
+      }
     },
-    [stops, timeline, syncSunToRoute],
+    [stops, timeline, syncSunToRoute, isMobile],
   );
+
+  const handleStepMove = useCallback(
+    (forwardM: number, rightM: number) => {
+      const cur = latLngToEnu(walkerLat, walkerLng, origin.lat, origin.lng);
+      const yaw = cameraHeadingDeg * DEG2RAD;
+      const fx = Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = Math.sin(yaw);
+      const nx = cur.x + fx * forwardM + rx * rightM;
+      const nz = cur.z + fz * forwardM + rz * rightM;
+      const next = enuToLatLng(nx, nz, origin.lat, origin.lng);
+      setWalkerLat(next.lat);
+      setWalkerLng(next.lng);
+    },
+    [walkerLat, walkerLng, origin.lat, origin.lng, cameraHeadingDeg],
+  );
+
+  const handleWalkVectorChange = useCallback((forward: number, right: number) => {
+    walkInputRef.current = { forward, right };
+  }, []);
+
+  useEffect(() => {
+    if (!isMobile || (viewMode !== 'street' && viewMode !== 'vr')) {
+      walkInputRef.current = { forward: 0, right: 0 };
+    }
+  }, [isMobile, viewMode]);
 
   // Scrub along walking route
   const handleScrubRoute = useCallback(
@@ -306,6 +358,10 @@ export function App() {
     if (preset.stops[0].focalLengthMm) {
       setCameraSettings((c) => ({ ...c, focalLengthMm: preset.stops[0].focalLengthMm! }));
     }
+    if (isMobile) {
+      setLeftOpen(false);
+      setRightOpen(false);
+    }
     showToast(`Loaded ${preset.city} — ${preset.name}`);
   };
 
@@ -322,9 +378,13 @@ export function App() {
       setCameraHeadingDeg(lm.headingDeg);
       setCameraPitchDeg(lm.pitchDeg);
       setCameraSettings((c) => ({ ...c, focalLengthMm: lm.focalLengthMm }));
+      if (isMobile) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      }
       showToast(`${lm.name} — Best light: ${lm.bestWindow}`);
     },
-    [origin.lat, origin.lng, showToast],
+    [origin.lat, origin.lng, isMobile, showToast],
   );
 
   const handleSelectLocation = (res: GeocodingResult) => {
@@ -368,6 +428,10 @@ export function App() {
     setWalkerLng(res.lng);
     setCameraHeadingDeg(firstStop.headingDeg);
     setCameraPitchDeg(firstStop.pitchDeg);
+    if (isMobile) {
+      setLeftOpen(false);
+      setRightOpen(false);
+    }
     showToast(`Moved to ${res.shortName} (${res.lat.toFixed(3)}, ${res.lng.toFixed(3)})`);
   };
 
@@ -491,6 +555,22 @@ export function App() {
     .filter(Boolean)
     .join(' ');
 
+  const handleToggleLeft = () => {
+    setLeftOpen((prev) => {
+      const next = !prev;
+      if (isMobile && next) setRightOpen(false);
+      return next;
+    });
+  };
+
+  const handleToggleRight = () => {
+    setRightOpen((prev) => {
+      const next = !prev;
+      if (isMobile && next) setLeftOpen(false);
+      return next;
+    });
+  };
+
   return (
     <div className={shellClasses}>
       <TopBar
@@ -504,16 +584,27 @@ export function App() {
         activePresetId={activePresetId}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
-        onToggleLeft={() => setLeftOpen((v) => !v)}
-        onToggleRight={() => setRightOpen((v) => !v)}
-        onSelectViewMode={setViewMode}
+        onToggleLeft={handleToggleLeft}
+        onToggleRight={handleToggleRight}
+        onSelectViewMode={(mode) => {
+          setViewMode(mode);
+          if (isMobile) {
+            setLeftOpen(false);
+            setRightOpen(false);
+          }
+        }}
         onSelectPreset={handleSelectPreset}
         onSelectLandmark={handleSelectLandmark}
         onSelectLocation={handleSelectLocation}
         onOpenLayerModal={() => setLayerModalOpen(true)}
       />
 
-      <main className="stage-viewport">
+      <main
+        className="stage-viewport"
+        onPointerDown={() => {
+          if (mobileHintVisible) setMobileHintVisible(false);
+        }}
+      >
         {isAr ? (
           <ArSunView
             walkerLat={walkerLat}
@@ -577,6 +668,7 @@ export function App() {
                 stops={stops}
                 legs={effectiveLegs}
                 activeStopIndex={activeStopIndex}
+                walkInputRef={walkInputRef}
                 onLookChange={(h, p) => {
                   setCameraHeadingDeg(h);
                   setCameraPitchDeg(p);
@@ -600,12 +692,21 @@ export function App() {
                 cameraHeadingDeg={cameraHeadingDeg}
                 cameraPitchDeg={cameraPitchDeg}
                 telemetry={telemetry}
-                safeInsets={{
-                  top: 72,
-                  bottom: 136,
-                  left: leftOpen && window.innerWidth > 920 ? 314 : 18,
-                  right: isSplit ? 16 : rightOpen && window.innerWidth > 920 ? 300 : 18,
-                }}
+                safeInsets={
+                  isMobile
+                    ? {
+                        top: isShortMobile ? 70 : isSplit ? 102 : 108,
+                        bottom: isSplit ? 10 : isShortMobile ? 102 : 204,
+                        left: 10,
+                        right: 10,
+                      }
+                    : {
+                        top: 72,
+                        bottom: 136,
+                        left: leftOpen ? 314 : 18,
+                        right: isSplit ? 16 : rightOpen ? 300 : 18,
+                      }
+                }
               />
             )}
           </div>
@@ -633,40 +734,69 @@ export function App() {
           </div>
         )}
 
-        {/* Persistent 2D MapLibre Panel (PiP in 3D modes, 50% right pane in Split mode) */}
-        <Map2DPanel
+        {isMobile && mobileHintVisible && (viewMode === 'street' || viewMode === 'vr') && (
+          <div className="mobile-gesture-hint" role="status">
+            Drag to look · Left pad to walk · Pinch to zoom
+          </div>
+        )}
+
+        <MobileWalkControls
+          visible={isMobile && (viewMode === 'street' || viewMode === 'vr')}
+          focalLengthMm={cameraSettings.focalLengthMm}
           isSplit={isSplit}
-          isHidden={isAr}
-          rightOpen={rightOpen}
-          center={origin}
-          walkerLat={walkerLat}
-          walkerLng={walkerLng}
-          cameraHeadingDeg={cameraHeadingDeg}
-          cameraSettings={cameraSettings}
-          telemetry={telemetry}
-          stops={stops}
-          legs={effectiveLegs}
-          landmarks={JOO_CHIAT_LANDMARKS}
-          activeStopIndex={activeStopIndex}
-          dropMode={dropMode}
-          onToggleDropMode={() => setDropMode((v) => !v)}
+          onWalkVectorChange={handleWalkVectorChange}
+          onStep={handleStepMove}
+          onChangeFocal={(f) => setCameraSettings((c) => ({ ...c, focalLengthMm: f }))}
           onToggleSplit={() => setViewMode(isSplit ? 'street' : 'split')}
-          onSelectStop={handleSelectStop}
-          onSelectLandmark={handleSelectLandmark}
-          onMoveStop={(idx, lat, lng) => {
-            setStops((old) => old.map((s, i) => (i === idx ? { ...s, lat, lng } : s)));
-            if (idx === activeStopIndex) {
+        />
+
+        {/* Persistent 2D MapLibre Panel (unmounted when hidden on mobile to save GPU/worker memory) */}
+        {(!isMobile || isSplit) && !isAr && (
+          <Map2DPanel
+            isSplit={isSplit}
+            isHidden={isAr}
+            rightOpen={rightOpen}
+            center={origin}
+            walkerLat={walkerLat}
+            walkerLng={walkerLng}
+            cameraHeadingDeg={cameraHeadingDeg}
+            cameraSettings={cameraSettings}
+            telemetry={telemetry}
+            stops={stops}
+            legs={effectiveLegs}
+            landmarks={JOO_CHIAT_LANDMARKS}
+            activeStopIndex={activeStopIndex}
+            dropMode={dropMode}
+            onToggleDropMode={() => setDropMode((v) => !v)}
+            onToggleSplit={() => setViewMode(isSplit ? 'street' : 'split')}
+            onSelectStop={handleSelectStop}
+            onSelectLandmark={handleSelectLandmark}
+            onMoveStop={(idx, lat, lng) => {
+              setStops((old) => old.map((s, i) => (i === idx ? { ...s, lat, lng } : s)));
+              if (idx === activeStopIndex) {
+                setWalkerLat(lat);
+                setWalkerLng(lng);
+              }
+            }}
+            onAddStopAt={(lat, lng) => handleAddStopAt(lat, lng, false)}
+            onMoveWalker={(lat, lng) => {
               setWalkerLat(lat);
               setWalkerLng(lng);
-            }
-          }}
-          onAddStopAt={(lat, lng) => handleAddStopAt(lat, lng, false)}
-          onMoveWalker={(lat, lng) => {
-            setWalkerLat(lat);
-            setWalkerLng(lng);
-          }}
-        />
+            }}
+          />
+        )}
       </main>
+
+      {isMobile && (leftOpen || rightOpen) && (
+        <div
+          className="mobile-sheet-backdrop"
+          onClick={() => {
+            setLeftOpen(false);
+            setRightOpen(false);
+          }}
+          aria-hidden="true"
+        />
+      )}
 
       {/* Edge Toggle Buttons When Drawers Are Collapsed */}
       {!leftOpen && (

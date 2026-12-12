@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
@@ -43,6 +43,7 @@ interface Scene3DProps {
   stops: RouteStop[];
   legs: RoutedLeg[];
   activeStopIndex: number;
+  walkInputRef?: MutableRefObject<{ forward: number; right: number }>;
   onLookChange: (headingDeg: number, pitchDeg: number) => void;
   onMoveWalker: (lat: number, lng: number) => void;
   onFocalLengthChange: (focalMm: number) => void;
@@ -186,20 +187,23 @@ export function Scene3D(props: Scene3DProps) {
     const host = hostRef.current;
     if (!host) return;
 
+    const isMobileGpu = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 920;
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isMobileGpu,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileGpu ? 1.25 : 1.5));
     renderer.setSize(host.clientWidth || 800, host.clientHeight || 600);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isMobileGpu ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.xr.enabled = true;
+    renderer.domElement.style.touchAction = 'none';
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -238,6 +242,10 @@ export function Scene3D(props: Scene3DProps) {
     controls.maxPolarAngle = Math.PI * 0.488;
     controls.minDistance = 24;
     controls.maxDistance = 1800;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
 
     // Physical Sky + Night Starfield
     const sky = new Sky();
@@ -285,7 +293,8 @@ export function Scene3D(props: Scene3DProps) {
 
     const sunLight = new THREE.DirectionalLight('#ffe2b0', 2.4);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
+    const shadowSize = isMobileGpu ? 1024 : 2048;
+    sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     sunLight.shadow.bias = -0.0003;
     sunLight.shadow.normalBias = 0.03;
     scene.add(sunLight);
@@ -347,50 +356,127 @@ export function Scene3D(props: Scene3DProps) {
     controls.target.set(0, 14, 0);
     controls.update();
 
-    // Pointer Interaction for Street/VR drag-look, beacon clicking, & double-click stepping
-    let isDragging = false;
-    let dragStartX = 0;
-    let dragStartY = 0;
-    let dragTotalMove = 0;
-    let startHeading = 0;
-    let startPitch = 0;
+    // Multi-Touch & Mouse Interaction (1-finger look, 2-finger pinch focal zoom, beacon tap, double-tap ground step)
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let singlePointerId: number | null = null;
+    let singleDragMoved = 0;
+    let lookHeading = 0;
+    let lookPitch = 0;
+    let pinchStartDist = 0;
+    let pinchStartFocal = 35;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
 
+    const stepWalkerAtClient = (clientX: number, clientY: number) => {
+      const p = propsRef.current;
+      if (p.viewMode !== 'street' && p.viewMode !== 'split') return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(groundMesh, false);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        const dist = Math.hypot(pt.x - camera.position.x, pt.z - camera.position.z);
+        if (dist < 450) {
+          const ll = enuToLatLng(pt.x, pt.z, p.originLat, p.originLng);
+          p.onMoveWalker(ll.lat, ll.lng);
+        }
+      }
+    };
+
+    const getTwoPointerDistance = () => {
+      const pts = [...activePointers.values()];
+      if (pts.length < 2) return 0;
+      return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       const p = propsRef.current;
-      isDragging = true;
-      dragStartX = e.clientX;
-      dragStartY = e.clientY;
-      dragTotalMove = 0;
-      startHeading = p.cameraHeadingDeg;
-      startPitch = p.cameraPitchDeg;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 1) {
+        singlePointerId = e.pointerId;
+        singleDragMoved = 0;
+        lookHeading = p.cameraHeadingDeg;
+        lookPitch = p.cameraPitchDeg;
+        pinchStartDist = 0;
+      } else if (activePointers.size === 2 && p.viewMode !== 'aerial') {
+        pinchStartDist = getTwoPointerDistance();
+        pinchStartFocal = p.cameraSettings.focalLengthMm;
+        singleDragMoved = 24;
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!isDragging) return;
-      const dx = e.clientX - dragStartX;
-      const dy = e.clientY - dragStartY;
-      dragTotalMove = Math.max(dragTotalMove, Math.hypot(dx, dy));
+      const prevPt = activePointers.get(e.pointerId);
+      if (!prevPt) return;
+
+      const dx = e.clientX - prevPt.x;
+      const dy = e.clientY - prevPt.y;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       const p = propsRef.current;
-      if (p.viewMode !== 'aerial') {
+      if (p.viewMode === 'aerial') {
+        if (e.pointerId === singlePointerId) {
+          singleDragMoved += Math.hypot(dx, dy);
+        }
+        return;
+      }
+
+      if (activePointers.size === 2 && pinchStartDist > 12) {
+        const currDist = getTwoPointerDistance();
+        if (currDist > 12) {
+          const nextFocal = Math.round(
+            Math.max(14, Math.min(200, pinchStartFocal * (currDist / pinchStartDist))),
+          );
+          if (nextFocal !== p.cameraSettings.focalLengthMm) {
+            p.onFocalLengthChange(nextFocal);
+          }
+        }
+        return;
+      }
+
+      if (activePointers.size === 1 && e.pointerId === singlePointerId) {
+        singleDragMoved += Math.hypot(dx, dy);
         const fov = computeOpticalFov(
           p.cameraSettings.sensor,
           p.cameraSettings.focalLengthMm,
           p.cameraSettings.aspectRatio,
         );
-        const sens = Math.max(0.06, fov.vFovDeg / 380);
-        const nextHeading = normalizeHeadingDeg(startHeading - dx * sens);
-        const nextPitch = Math.max(-55, Math.min(75, startPitch + dy * sens));
-        p.onLookChange(nextHeading, nextPitch);
+        const isTouch = e.pointerType === 'touch';
+        const sens = Math.max(isTouch ? 0.11 : 0.06, fov.vFovDeg / (isTouch ? 240 : 380));
+        lookHeading = normalizeHeadingDeg(lookHeading - dx * sens);
+        lookPitch = Math.max(-55, Math.min(75, lookPitch + dy * sens));
+        p.onLookChange(lookHeading, lookPitch);
       }
     };
 
-    const onPointerUp = (e: PointerEvent) => {
-      if (!isDragging) return;
-      isDragging = false;
-      if (dragTotalMove < 6 && engineRef.current) {
+    const onPointerEnd = (e: PointerEvent) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.delete(e.pointerId);
+
+      if (activePointers.size < 2) {
+        pinchStartDist = 0;
+      }
+      if (activePointers.size === 1) {
+        const [remainingId] = activePointers.keys();
+        singlePointerId = remainingId;
+        lookHeading = propsRef.current.cameraHeadingDeg;
+        lookPitch = propsRef.current.cameraPitchDeg;
+        singleDragMoved = 24;
+        return;
+      }
+
+      if (
+        e.type === 'pointerup' &&
+        activePointers.size === 0 &&
+        singleDragMoved < 10 &&
+        engineRef.current
+      ) {
         const rect = renderer.domElement.getBoundingClientRect();
         pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -403,27 +489,32 @@ export function Scene3D(props: Scene3DProps) {
           const idx = hits[0].object.userData?.stopIndex;
           if (typeof idx === 'number') {
             propsRef.current.onSelectStop(idx);
+            return;
           }
         }
+
+        if (e.pointerType === 'touch') {
+          const nowMs = performance.now();
+          if (
+            nowMs - lastTapTime < 340 &&
+            Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 40
+          ) {
+            lastTapTime = 0;
+            stepWalkerAtClient(e.clientX, e.clientY);
+          } else {
+            lastTapTime = nowMs;
+            lastTapX = e.clientX;
+            lastTapY = e.clientY;
+          }
+        }
+      }
+      if (activePointers.size === 0) {
+        singlePointerId = null;
       }
     };
 
     const onDoubleClick = (e: MouseEvent) => {
-      const p = propsRef.current;
-      if (p.viewMode !== 'street' && p.viewMode !== 'split') return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObject(groundMesh, false);
-      if (hits.length > 0) {
-        const pt = hits[0].point;
-        const dist = Math.hypot(pt.x - camera.position.x, pt.z - camera.position.z);
-        if (dist < 450) {
-          const ll = enuToLatLng(pt.x, pt.z, p.originLat, p.originLng);
-          p.onMoveWalker(ll.lat, ll.lng);
-        }
-      }
+      stepWalkerAtClient(e.clientX, e.clientY);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -438,7 +529,8 @@ export function Scene3D(props: Scene3DProps) {
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
@@ -481,17 +573,23 @@ export function Scene3D(props: Scene3DProps) {
       const isAerial = p.viewMode === 'aerial';
       const isVr = p.viewMode === 'vr';
 
-      // Keyboard street walking
-      if (!isAerial && pressedKeys.size > 0) {
-        let forward = 0;
-        let strafe = 0;
+      // Keyboard WASD + Virtual Thumbpad street walking
+      if (!isAerial) {
+        const pad = p.walkInputRef?.current;
+        let forward = pad ? pad.forward : 0;
+        let strafe = pad ? pad.right : 0;
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) forward += 1;
         if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) forward -= 1;
         if (pressedKeys.has('d') || pressedKeys.has('arrowright')) strafe += 1;
         if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) strafe -= 1;
 
-        if (forward !== 0 || strafe !== 0) {
-          const speedM = 28 * dt;
+        const mag = Math.hypot(forward, strafe);
+        if (mag > 0.04) {
+          if (mag > 1) {
+            forward /= mag;
+            strafe /= mag;
+          }
+          const speedM = (isMobileGpu ? 18 : 26) * dt;
           const yaw = p.cameraHeadingDeg * DEG2RAD;
           const fx = Math.sin(yaw);
           const fz = -Math.cos(yaw);
@@ -592,18 +690,22 @@ export function Scene3D(props: Scene3DProps) {
         sCam.updateProjectionMatrix();
       }
 
+      const snapStep = isAerial ? 16 : 8;
+      const shadowFocusX = Math.round(focusX / snapStep) * snapStep;
+      const shadowFocusZ = Math.round(focusZ / snapStep) * snapStep;
+
       sunLight.color.set(appear.hex);
       sunLight.intensity = appear.intensity;
       sunLight.castShadow = appear.intensity > 0.05;
       sunLight.position.set(
-        focusX + sunDir.x * 520,
+        shadowFocusX + sunDir.x * 520,
         Math.max(18, sunDir.y * 520),
-        focusZ + sunDir.z * 520,
+        shadowFocusZ + sunDir.z * 520,
       );
-      sunLight.target.position.set(focusX, 0, focusZ);
+      sunLight.target.position.set(shadowFocusX, 0, shadowFocusZ);
       sunLight.target.updateMatrixWorld();
 
-      const shadowKey = `${Math.round(focusX)}:${Math.round(focusZ)}:${isAerial}:${az.toFixed(2)}:${alt.toFixed(2)}:${p.atmosphere}:${geometryVersion}`;
+      const shadowKey = `${shadowFocusX}:${shadowFocusZ}:${isAerial}:${Math.round(az * 5)}:${Math.round(alt * 5)}:${p.atmosphere}:${geometryVersion}`;
       if (shadowKey !== lastShadowKey) {
         lastShadowKey = shadowKey;
         renderer.shadowMap.needsUpdate = true;
@@ -738,7 +840,8 @@ export function Scene3D(props: Scene3DProps) {
       resizeObs.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
       renderer.domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
@@ -768,6 +871,8 @@ export function Scene3D(props: Scene3DProps) {
 
     const useGoogle3d = props.dataSource === 'google3d' && Boolean(props.googleApiKey.trim());
     const inJooChiat = isInsideJooChiatBbox(props.originLat, props.originLng);
+    const compactHorizon =
+      (window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 920) && inJooChiat;
 
     engine.osmTiles.root.visible = !useGoogle3d;
     engine.jooChiatMgr.root.visible = !useGoogle3d && inJooChiat;
@@ -800,6 +905,7 @@ export function Scene3D(props: Scene3DProps) {
           engine.requestRender(true);
         },
         inJooChiat ? JOO_CHIAT_BBOX : undefined,
+        compactHorizon,
       );
     }
     engine.requestRender(true);

@@ -255,12 +255,16 @@ export function ViewfinderOverlay({
               <span>{spec.shortLabel}</span>
             </>
           )}
-          <span style={{ color: '#6c717b' }}>·</span>
-          <span>
-            {box.width < 520
-              ? `${Math.round(fov.hFovDeg)}°×${Math.round(fov.vFovDeg)}°`
-              : `${fov.hFovDeg.toFixed(1)}°×${fov.vFovDeg.toFixed(1)}°`}
-          </span>
+          {box.width >= 340 && (
+            <>
+              <span style={{ color: '#6c717b' }}>·</span>
+              <span>
+                {box.width < 520
+                  ? `${Math.round(fov.hFovDeg)}°×${Math.round(fov.vFovDeg)}°`
+                  : `${fov.hFovDeg.toFixed(1)}°×${fov.vFovDeg.toFixed(1)}°`}
+              </span>
+            </>
+          )}
           <span style={{ color: '#6c717b' }}>·</span>
           <span style={{ color: telemetry.phase.color }}>{telemetry.kelvin}K</span>
           <span style={{ color: '#6c717b' }}>·</span>
