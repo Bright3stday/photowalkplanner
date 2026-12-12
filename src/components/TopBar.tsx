@@ -1,0 +1,378 @@
+import {
+  Camera,
+  ChevronDown,
+  Compass,
+  Eye,
+  Glasses,
+  Layers,
+  Map as MapIcon,
+  MapPin,
+  Mountain,
+  PanelLeft,
+  PanelRight,
+  Search,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { searchLocations } from '../services/geocoding.ts';
+import type {
+  DataSourceMode,
+  GeocodingResult,
+  JooChiatLandmark,
+  PhotowalkPreset,
+  ViewMode,
+} from '../types/photowalk.ts';
+
+interface TopBarProps {
+  walkName: string;
+  cityName: string;
+  viewMode: ViewMode;
+  dataSource: DataSourceMode;
+  hasGoogleKey: boolean;
+  presets: PhotowalkPreset[];
+  landmarks: JooChiatLandmark[];
+  activePresetId: string;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
+  onSelectViewMode: (mode: ViewMode) => void;
+  onSelectPreset: (preset: PhotowalkPreset) => void;
+  onSelectLandmark: (landmark: JooChiatLandmark) => void;
+  onSelectLocation: (result: GeocodingResult) => void;
+  onOpenLayerModal: () => void;
+}
+
+const VIEW_MODES: Array<{ id: ViewMode; label: string; icon: typeof Eye }> = [
+  { id: 'street', label: '3D Street', icon: Camera },
+  { id: 'aerial', label: '3D Aerial', icon: Mountain },
+  { id: 'split', label: 'Split Map', icon: MapIcon },
+  { id: 'ar', label: 'AR Sun', icon: Compass },
+  { id: 'vr', label: 'VR 360°', icon: Glasses },
+];
+
+export function TopBar({
+  cityName,
+  viewMode,
+  dataSource,
+  hasGoogleKey,
+  presets,
+  landmarks,
+  activePresetId,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
+  onSelectViewMode,
+  onSelectPreset,
+  onSelectLandmark,
+  onSelectLocation,
+  onOpenLayerModal,
+}: TopBarProps) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<GeocodingResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const presetsWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const matchingLandmarks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return landmarks.filter(
+      (lm) =>
+        lm.name.toLowerCase().includes(q) ||
+        lm.street.toLowerCase().includes(q) ||
+        lm.note.toLowerCase().includes(q),
+    );
+  }, [query, landmarks]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await searchLocations(trimmed, controller.signal);
+        setResults(res);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setResults([]);
+        }
+      } finally {
+        setSearching(false);
+      }
+    }, 320);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setResults([]);
+      }
+      if (presetsWrapRef.current && !presetsWrapRef.current.contains(e.target as Node)) {
+        setPresetsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const dataSourceBadge =
+    dataSource === 'google3d' && hasGoogleKey
+      ? 'Google 3D'
+      : dataSource === 'streetview' && hasGoogleKey
+        ? 'Street View'
+        : 'OSM 3D';
+
+  const showSearchDropdown =
+    matchingLandmarks.length > 0 || results.length > 0 || searching;
+
+  return (
+    <header className="topbar hud-panel">
+      <div className="topbar-brand">
+        <button
+          type="button"
+          className={`icon-btn ${leftOpen ? 'is-active' : ''}`}
+          onClick={onToggleLeft}
+          title={leftOpen ? 'Hide Route Planner' : 'Show Route Planner'}
+          aria-label="Toggle Route Planner"
+        >
+          <PanelLeft size={16} />
+        </button>
+
+        <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="7" fill="#1b1f26" />
+          <circle cx="16" cy="16" r="10" stroke="#F2A93B" strokeWidth="1.8" />
+          <path
+            d="M16 6.5L19.2 12.2M25.5 16L19.8 19.2M16 25.5L12.8 19.8M6.5 16L12.2 12.8"
+            stroke="#F2F0EB"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+          <circle cx="16" cy="16" r="3" fill="#F2A93B" />
+        </svg>
+
+        <h1 className="topbar-title">PhotoWalk</h1>
+        <span className="topbar-city-tag">{cityName}</span>
+      </div>
+
+      {/* Location & Joo Chiat Landmark Search */}
+      <div ref={searchWrapRef} className="topbar-search-wrap">
+        <div className="search-input-box">
+          <Search size={14} className="search-input-icon" />
+          <input
+            id="location-search-input"
+            type="text"
+            className="search-input"
+            placeholder="Search Joo Chiat streets, landmarks, or anywhere…"
+            value={query}
+            onChange={(e) => {
+              const val = e.target.value;
+              setQuery(val);
+              if (val.trim().length < 2) {
+                setResults([]);
+                setSearching(false);
+              }
+            }}
+            aria-label="Search location"
+          />
+          {(query || searching) && (
+            <button
+              type="button"
+              className="search-clear-btn"
+              onClick={() => {
+                setQuery('');
+                setResults([]);
+                setSearching(false);
+              }}
+              aria-label="Clear search"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        {showSearchDropdown && (
+          <div className="dropdown-menu">
+            {matchingLandmarks.length > 0 && (
+              <>
+                <div className="section-label" style={{ padding: '4px 9px 2px' }}>
+                  Joo Chiat Photo Hotspots
+                </div>
+                {matchingLandmarks.map((lm) => (
+                  <button
+                    key={lm.id}
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      onSelectLandmark(lm);
+                      setQuery('');
+                      setResults([]);
+                    }}
+                  >
+                    <span className="dropdown-item-title" style={{ color: '#f2a93b' }}>
+                      {lm.name}
+                    </span>
+                    <span className="dropdown-item-sub">
+                      {lm.street} · {lm.bestWindow}
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+
+            {searching && results.length === 0 && (
+              <div className="dropdown-item" style={{ color: '#9ca0a8' }}>
+                Searching OpenStreetMap…
+              </div>
+            )}
+
+            {results.length > 0 && (
+              <>
+                <div className="section-label" style={{ padding: '6px 9px 2px' }}>
+                  OpenStreetMap Results
+                </div>
+                {results.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      onSelectLocation(r);
+                      setQuery('');
+                      setResults([]);
+                    }}
+                  >
+                    <span className="dropdown-item-title">{r.shortName}</span>
+                    <span className="dropdown-item-sub">{r.displayName}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* View Mode Segmented Switch */}
+      <nav className="segmented-control" aria-label="View mode">
+        {VIEW_MODES.map((m) => {
+          const Icon = m.icon;
+          return (
+            <button
+              key={m.id}
+              id={`view-mode-${m.id}`}
+              type="button"
+              className={`segmented-item ${viewMode === m.id ? 'is-selected' : ''}`}
+              onClick={() => onSelectViewMode(m.id)}
+            >
+              <Icon size={13} />
+              <span>{m.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Right Controls: Joo Chiat Walks + Hotspots + Hybrid Source + Right Drawer Toggle */}
+      <div className="topbar-actions">
+        <div ref={presetsWrapRef} style={{ position: 'relative' }}>
+          <button
+            id="curated-walks-btn"
+            type="button"
+            className="pill-btn"
+            onClick={() => setPresetsOpen((v) => !v)}
+          >
+            <span>Walks</span>
+            <ChevronDown size={13} />
+          </button>
+
+          {presetsOpen && (
+            <div className="presets-popover">
+              <div className="section-label" style={{ padding: '4px 8px 4px' }}>
+                Joo Chiat Curated PhotoWalks
+              </div>
+              {presets.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`dropdown-item ${p.id === activePresetId ? 'is-active' : ''}`}
+                  onClick={() => {
+                    onSelectPreset(p);
+                    setPresetsOpen(false);
+                  }}
+                >
+                  <span className="dropdown-item-title">{p.name}</span>
+                  <span className="dropdown-item-sub">
+                    {p.stops.length} stops · {p.description}
+                  </span>
+                </button>
+              ))}
+
+              <div
+                className="section-label"
+                style={{
+                  padding: '8px 8px 4px',
+                  marginTop: 4,
+                  borderTop: '1px solid rgba(255,255,255,0.08)',
+                }}
+              >
+                Quick-Jump Joo Chiat Hotspots
+              </div>
+              {landmarks.map((lm) => (
+                <button
+                  key={lm.id}
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    onSelectLandmark(lm);
+                    setPresetsOpen(false);
+                  }}
+                >
+                  <span
+                    className="dropdown-item-title"
+                    style={{ display: 'flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <MapPin size={11} color="#f2a93b" />
+                    <span>{lm.name}</span>
+                  </span>
+                  <span className="dropdown-item-sub">
+                    {lm.street} · {lm.bestWindow} · {lm.focalLengthMm}mm
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          id="layer-source-btn"
+          type="button"
+          className={`pill-btn ${dataSource !== 'osm3d' && hasGoogleKey ? 'is-active' : ''}`}
+          onClick={onOpenLayerModal}
+          title="3D City Source & Google Maps Hybrid Layer"
+        >
+          <Layers size={13} />
+          <span>{dataSourceBadge}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`icon-btn ${rightOpen ? 'is-active' : ''}`}
+          onClick={onToggleRight}
+          title={rightOpen ? 'Hide Light & Optics Panel' : 'Show Light & Optics Panel'}
+          aria-label="Toggle Light and Optics Panel"
+        >
+          <PanelRight size={16} />
+        </button>
+      </div>
+    </header>
+  );
+}

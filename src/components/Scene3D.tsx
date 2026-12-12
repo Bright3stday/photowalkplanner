@@ -1,0 +1,1021 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import {
+  isInsideJooChiatBbox,
+  JOO_CHIAT_BBOX,
+  JooChiatDistrictManager,
+} from '../services/jooChiatLoader.ts';
+import { OsmCityTileManager } from '../services/osmTiles.ts';
+import { Google3DTilesController } from '../three/google3dTiles.ts';
+import { SunDomeController } from '../three/sunDome.ts';
+import type {
+  AtmospherePreset,
+  CameraSettings,
+  DataSourceMode,
+  RoutedLeg,
+  RouteStop,
+  SunPathSample,
+  SunTelemetry,
+  TileLoadStatus,
+  ViewMode,
+} from '../types/photowalk.ts';
+import { DEG2RAD, enuToLatLng, latLngToEnu, normalizeHeadingDeg } from '../utils/geo.ts';
+import { computeOpticalFov } from '../utils/optics.ts';
+import { getSunVectorEnu, getThreeSunAppearance } from '../utils/solar.ts';
+
+interface Scene3DProps {
+  viewMode: ViewMode;
+  dataSource: DataSourceMode;
+  googleApiKey: string;
+  originLat: number;
+  originLng: number;
+  walkerLat: number;
+  walkerLng: number;
+  cameraHeadingDeg: number;
+  cameraPitchDeg: number;
+  cameraSettings: CameraSettings;
+  atmosphere: AtmospherePreset;
+  dateStr: string;
+  telemetry: SunTelemetry;
+  dayPath: SunPathSample[];
+  stops: RouteStop[];
+  legs: RoutedLeg[];
+  activeStopIndex: number;
+  onLookChange: (headingDeg: number, pitchDeg: number) => void;
+  onMoveWalker: (lat: number, lng: number) => void;
+  onFocalLengthChange: (focalMm: number) => void;
+  onSelectStop: (index: number) => void;
+  onTileStatus: (status: TileLoadStatus) => void;
+  onGoogle3dError: (message: string) => void;
+}
+
+function makeStopSprite(num: number, isActive: boolean): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+  ctx.beginPath();
+  ctx.arc(48, 48, 36, 0, Math.PI * 2);
+  ctx.fillStyle = isActive ? '#3eb489' : '#171b21';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = isActive ? '#ffffff' : '#3eb489';
+  ctx.stroke();
+
+  ctx.fillStyle = isActive ? '#0d0f12' : '#f2f0eb';
+  ctx.font = '700 40px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(num), 48, 50);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(5.6, 5.6, 1);
+  return sprite;
+}
+
+function buildFlatRouteGeometry(
+  polylines: Array<Array<{ x: number; z: number }>>,
+  halfWidth: number,
+  y: number,
+): THREE.BufferGeometry | null {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+
+  for (const pts of polylines) {
+    if (pts.length < 2) continue;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.2) continue;
+
+      const px = (-dz / len) * halfWidth;
+      const pz = (dx / len) * halfWidth;
+      const base = positions.length / 3;
+      positions.push(
+        a.x - px, y, a.z - pz,
+        a.x + px, y, a.z + pz,
+        b.x + px, y, b.z + pz,
+        b.x - px, y, b.z - pz,
+      );
+      for (let k = 0; k < 4; k++) normals.push(0, 1, 0);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+
+    // Smooth 8-sided disc joints at every polyline vertex so street corners meet cleanly
+    const discSegs = 8;
+    for (const pt of pts) {
+      const centerIdx = positions.length / 3;
+      positions.push(pt.x, y, pt.z);
+      normals.push(0, 1, 0);
+      for (let k = 0; k < discSegs; k++) {
+        const theta = -(k / discSegs) * Math.PI * 2;
+        positions.push(
+          pt.x + Math.cos(theta) * halfWidth,
+          y,
+          pt.z + Math.sin(theta) * halfWidth,
+        );
+        normals.push(0, 1, 0);
+      }
+      for (let k = 0; k < discSegs; k++) {
+        const next = (k + 1) % discSegs;
+        indices.push(centerIdx, centerIdx + 1 + k, centerIdx + 1 + next);
+      }
+    }
+  }
+
+  if (indices.length === 0) return null;
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setIndex(indices);
+  geom.computeBoundingSphere();
+  return geom;
+}
+
+export function Scene3D(props: Scene3DProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [xrSupported, setXrSupported] = useState(false);
+  const [xrActive, setXrActive] = useState(false);
+
+  const propsRef = useRef(props);
+  useEffect(() => {
+    propsRef.current = props;
+  });
+
+  const engineRef = useRef<{
+    renderer: THREE.WebGLRenderer;
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    controls: OrbitControls;
+    osmTiles: OsmCityTileManager;
+    jooChiatMgr: JooChiatDistrictManager;
+    googleTiles: Google3DTilesController;
+    sunDome: SunDomeController;
+    routeGroup: THREE.Group;
+    groundMesh: THREE.Mesh;
+    stopHitTargets: THREE.Object3D[];
+    aerialRouteMesh: THREE.Mesh | null;
+    streetRouteMesh: THREE.Mesh | null;
+    stopBeacons: Array<{ group: THREE.Group; x: number; z: number }>;
+    lastAerialTargetKey: string;
+    requestRender: (bumpGeometry?: boolean) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    const navXr = (navigator as unknown as { xr?: { isSessionSupported?: (m: string) => Promise<boolean> } }).xr;
+    if (navXr?.isSessionSupported) {
+      navXr
+        .isSessionSupported('immersive-vr')
+        .then((ok) => setXrSupported(Boolean(ok)))
+        .catch(() => setXrSupported(false));
+    }
+  }, []);
+
+  // Initialize Three.js WebGL stage once
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(host.clientWidth || 800, host.clientHeight || 600);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.xr.enabled = true;
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#131c2b');
+    const fog = new THREE.FogExp2('#9eb8cf', 0.00028);
+    scene.fog = fog;
+
+    // Lightweight equirectangular sky environment so water & glass reflect sky instead of black
+    const envCanvas = document.createElement('canvas');
+    envCanvas.width = 64;
+    envCanvas.height = 32;
+    const envCtx = envCanvas.getContext('2d')!;
+    const envGrad = envCtx.createLinearGradient(0, 0, 0, 32);
+    envGrad.addColorStop(0, '#6c92bd');
+    envGrad.addColorStop(0.48, '#e3be96');
+    envGrad.addColorStop(0.54, '#6b6762');
+    envGrad.addColorStop(1, '#2c3038');
+    envCtx.fillStyle = envGrad;
+    envCtx.fillRect(0, 0, 64, 32);
+    const envTex = new THREE.CanvasTexture(envCanvas);
+    envTex.mapping = THREE.EquirectangularReflectionMapping;
+    envTex.colorSpace = THREE.SRGBColorSpace;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.72;
+
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight),
+      0.6,
+      12000,
+    );
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxPolarAngle = Math.PI * 0.488;
+    controls.minDistance = 24;
+    controls.maxDistance = 1800;
+
+    // Physical Sky + Night Starfield
+    const sky = new Sky();
+    sky.scale.setScalar(14000);
+    scene.add(sky);
+
+    const starCount = 900;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(0.08 + Math.random() * 0.92);
+      const r = 6500;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeom = new THREE.BufferGeometry();
+    starGeom.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: '#dce8ff',
+      size: 16,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const stars = new THREE.Points(starGeom, starMat);
+    scene.add(stars);
+
+    // Base Ground Plane (well below water y=0 to prevent far-distance z-fighting)
+    const groundGeom = new THREE.CircleGeometry(6000, 64);
+    groundGeom.rotateX(-Math.PI / 2);
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: '#5c6169',
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+    const groundMesh = new THREE.Mesh(groundGeom, groundMat);
+    groundMesh.position.y = -0.45;
+    groundMesh.receiveShadow = true;
+    scene.add(groundMesh);
+
+    // Lighting Rig
+    const hemiLight = new THREE.HemisphereLight('#90b4dc', '#4b4844', 0.85);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight('#ffe2b0', 2.4);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.bias = -0.0003;
+    sunLight.shadow.normalBias = 0.03;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const moonLight = new THREE.DirectionalLight('#7ea2d6', 0.0);
+    scene.add(moonLight);
+
+    const osmTiles = new OsmCityTileManager();
+    scene.add(osmTiles.root);
+
+    const jooChiatMgr = new JooChiatDistrictManager();
+    scene.add(jooChiatMgr.root);
+
+    const googleTiles = new Google3DTilesController((msg) => {
+      propsRef.current.onGoogle3dError(msg);
+    });
+    scene.add(googleTiles.root);
+
+    const sunDome = new SunDomeController();
+    scene.add(sunDome.root);
+
+    const routeGroup = new THREE.Group();
+    routeGroup.name = 'photowalk-3d-route';
+    scene.add(routeGroup);
+
+    let needsRender = true;
+    let geometryVersion = 1;
+    let lastShadowKey = '';
+    const requestRender = (bumpGeometry = false) => {
+      if (bumpGeometry) geometryVersion++;
+      needsRender = true;
+    };
+    controls.addEventListener('change', () => {
+      needsRender = true;
+    });
+
+    engineRef.current = {
+      renderer,
+      scene,
+      camera,
+      controls,
+      osmTiles,
+      jooChiatMgr,
+      googleTiles,
+      sunDome,
+      routeGroup,
+      groundMesh,
+      stopHitTargets: [],
+      aerialRouteMesh: null,
+      streetRouteMesh: null,
+      stopBeacons: [],
+      lastAerialTargetKey: '',
+      requestRender,
+    };
+
+    // Place initial aerial camera nicely
+    camera.position.set(160, 175, 210);
+    controls.target.set(0, 14, 0);
+    controls.update();
+
+    // Pointer Interaction for Street/VR drag-look, beacon clicking, & double-click stepping
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragTotalMove = 0;
+    let startHeading = 0;
+    let startPitch = 0;
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+
+    const onPointerDown = (e: PointerEvent) => {
+      const p = propsRef.current;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragTotalMove = 0;
+      startHeading = p.cameraHeadingDeg;
+      startPitch = p.cameraPitchDeg;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      dragTotalMove = Math.max(dragTotalMove, Math.hypot(dx, dy));
+
+      const p = propsRef.current;
+      if (p.viewMode !== 'aerial') {
+        const fov = computeOpticalFov(
+          p.cameraSettings.sensor,
+          p.cameraSettings.focalLengthMm,
+          p.cameraSettings.aspectRatio,
+        );
+        const sens = Math.max(0.06, fov.vFovDeg / 380);
+        const nextHeading = normalizeHeadingDeg(startHeading - dx * sens);
+        const nextPitch = Math.max(-55, Math.min(75, startPitch + dy * sens));
+        p.onLookChange(nextHeading, nextPitch);
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!isDragging) return;
+      isDragging = false;
+      if (dragTotalMove < 6 && engineRef.current) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNdc, camera);
+        const visibleTargets = engineRef.current.stopHitTargets.filter(
+          (t) => t.parent?.visible !== false,
+        );
+        const hits = raycaster.intersectObjects(visibleTargets, false);
+        if (hits.length > 0) {
+          const idx = hits[0].object.userData?.stopIndex;
+          if (typeof idx === 'number') {
+            propsRef.current.onSelectStop(idx);
+          }
+        }
+      }
+    };
+
+    const onDoubleClick = (e: MouseEvent) => {
+      const p = propsRef.current;
+      if (p.viewMode !== 'street' && p.viewMode !== 'split') return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(groundMesh, false);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        const dist = Math.hypot(pt.x - camera.position.x, pt.z - camera.position.z);
+        if (dist < 450) {
+          const ll = enuToLatLng(pt.x, pt.z, p.originLat, p.originLng);
+          p.onMoveWalker(ll.lat, ll.lng);
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const p = propsRef.current;
+      if (p.viewMode === 'street' || p.viewMode === 'vr') {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -3 : 3;
+        const nextF = Math.max(14, Math.min(200, p.cameraSettings.focalLengthMm + delta));
+        p.onFocalLengthChange(nextF);
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('dblclick', onDoubleClick);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+
+    // Keyboard WASD / Arrow movement in Street & VR modes
+    const pressedKeys = new Set<string>();
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      pressedKeys.add(e.key.toLowerCase());
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressedKeys.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    // Resize handling
+    const handleResize = () => {
+      const w = Math.max(1, host.clientWidth);
+      const h = Math.max(1, host.clientHeight);
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      needsRender = true;
+    };
+    const resizeObs = new ResizeObserver(handleResize);
+    resizeObs.observe(host);
+
+    // Animation loop (render-on-demand for instant responsiveness & crisp WebGL capture)
+    let prevTime = performance.now();
+    const rightVec = new THREE.Vector3();
+    const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+    renderer.setAnimationLoop((now) => {
+      const dt = Math.min(0.1, (now - prevTime) / 1000);
+      prevTime = now;
+
+      const p = propsRef.current;
+      const walkerEnu = latLngToEnu(p.walkerLat, p.walkerLng, p.originLat, p.originLng);
+      const isAerial = p.viewMode === 'aerial';
+      const isVr = p.viewMode === 'vr';
+
+      // Keyboard street walking
+      if (!isAerial && pressedKeys.size > 0) {
+        let forward = 0;
+        let strafe = 0;
+        if (pressedKeys.has('w') || pressedKeys.has('arrowup')) forward += 1;
+        if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) forward -= 1;
+        if (pressedKeys.has('d') || pressedKeys.has('arrowright')) strafe += 1;
+        if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) strafe -= 1;
+
+        if (forward !== 0 || strafe !== 0) {
+          const speedM = 28 * dt;
+          const yaw = p.cameraHeadingDeg * DEG2RAD;
+          const fx = Math.sin(yaw);
+          const fz = -Math.cos(yaw);
+          const rx = Math.cos(yaw);
+          const rz = Math.sin(yaw);
+          const nx = walkerEnu.x + (fx * forward + rx * strafe) * speedM;
+          const nz = walkerEnu.z + (fz * forward + rz * strafe) * speedM;
+          const nextLl = enuToLatLng(nx, nz, p.originLat, p.originLng);
+          p.onMoveWalker(nextLl.lat, nextLl.lng);
+          needsRender = true;
+        }
+      }
+
+      if (isAerial) {
+        controls.enabled = true;
+        if (controls.update()) {
+          needsRender = true;
+        }
+      } else {
+        controls.enabled = false;
+      }
+
+      if (p.dataSource === 'google3d' || renderer.xr.isPresenting) {
+        needsRender = true;
+      }
+
+      if (!needsRender) {
+        return;
+      }
+      needsRender = false;
+
+      // Solar Lighting & Atmosphere
+      const alt = p.telemetry.altitudeDeg;
+      const az = p.telemetry.azimuthDeg;
+      const sunDir = getSunVectorEnu(az, alt);
+      const appear = getThreeSunAppearance(alt, p.atmosphere);
+
+      // Physical Sky + Dusk/Night Smooth Crossfade
+      const skyUniforms = sky.material.uniforms;
+      skyUniforms['turbidity'].value =
+        p.atmosphere === 'clear'
+          ? 2.2
+          : p.atmosphere === 'hazy'
+            ? 8.0
+            : p.atmosphere === 'cloudy'
+              ? 11.5
+              : 16.0;
+      skyUniforms['rayleigh'].value =
+        p.atmosphere === 'clear'
+          ? 1.9
+          : p.atmosphere === 'hazy'
+            ? 2.6
+            : p.atmosphere === 'cloudy'
+              ? 1.1
+              : 0.55;
+      skyUniforms['mieCoefficient'].value = p.atmosphere === 'hazy' ? 0.014 : 0.005;
+      skyUniforms['mieDirectionalG'].value = 0.82;
+
+      if (alt >= -2.0) {
+        sky.visible = true;
+        const clampedSun = getSunVectorEnu(az, Math.max(0.15, alt));
+        skyUniforms['sunPosition'].value.set(clampedSun.x, clampedSun.y, clampedSun.z);
+        starMat.opacity = 0;
+      } else {
+        sky.visible = false;
+        const starFactor = Math.max(0, Math.min(0.85, (-alt - 3) / 9));
+        starMat.opacity = starFactor;
+      }
+
+      scene.background = new THREE.Color(appear.skyTint);
+      fog.color.set(appear.fogColor);
+      fog.density =
+        p.atmosphere === 'hazy'
+          ? 0.00055
+          : p.atmosphere === 'overcast'
+            ? 0.00062
+            : alt < -1
+              ? 0.00042
+              : 0.00024;
+
+      // Building window & lantern emissive glow during blue hour / night
+      const nightGlow = alt < 2 ? Math.max(0, Math.min(1, (2 - alt) / 8)) : 0;
+      osmTiles.setNightGlow(nightGlow);
+      jooChiatMgr.setNightGlow(nightGlow);
+
+      // Calibrated Shadow Frustum around active focus point
+      const focusX = isAerial ? controls.target.x : walkerEnu.x;
+      const focusZ = isAerial ? controls.target.z : walkerEnu.z;
+      const frustumHalf = isAerial ? 420 : 125;
+      const sCam = sunLight.shadow.camera;
+      if (sCam.right !== frustumHalf) {
+        sCam.left = -frustumHalf;
+        sCam.right = frustumHalf;
+        sCam.top = frustumHalf;
+        sCam.bottom = -frustumHalf;
+        sCam.near = 10;
+        sCam.far = 1400;
+        sCam.updateProjectionMatrix();
+      }
+
+      sunLight.color.set(appear.hex);
+      sunLight.intensity = appear.intensity;
+      sunLight.castShadow = appear.intensity > 0.05;
+      sunLight.position.set(
+        focusX + sunDir.x * 520,
+        Math.max(18, sunDir.y * 520),
+        focusZ + sunDir.z * 520,
+      );
+      sunLight.target.position.set(focusX, 0, focusZ);
+      sunLight.target.updateMatrixWorld();
+
+      const shadowKey = `${Math.round(focusX)}:${Math.round(focusZ)}:${isAerial}:${az.toFixed(2)}:${alt.toFixed(2)}:${p.atmosphere}:${geometryVersion}`;
+      if (shadowKey !== lastShadowKey) {
+        lastShadowKey = shadowKey;
+        renderer.shadowMap.needsUpdate = true;
+      }
+
+      hemiLight.intensity = appear.ambientIntensity;
+      hemiLight.color.set(alt < 0 ? '#324d78' : alt < 8 ? '#c7a189' : '#9cc0e6');
+      hemiLight.groundColor.set(alt < 0 ? '#1b202b' : '#4a4742');
+
+      // Moonlight fill when sun is down & moon is up
+      const moonDir = getSunVectorEnu(p.telemetry.moon.azimuthDeg, p.telemetry.moon.altitudeDeg);
+      if (alt < -2 && p.telemetry.moon.altitudeDeg > 2) {
+        moonLight.intensity = 0.15 + p.telemetry.moon.fraction * 0.35;
+        moonLight.position.set(
+          focusX + moonDir.x * 300,
+          moonDir.y * 300,
+          focusZ + moonDir.z * 300,
+        );
+      } else {
+        moonLight.intensity = 0;
+      }
+
+      // Camera Pose
+      const fov = computeOpticalFov(
+        p.cameraSettings.sensor,
+        p.cameraSettings.focalLengthMm,
+        p.cameraSettings.aspectRatio,
+      );
+
+      if (isAerial) {
+        controls.enabled = true;
+        if (Math.abs(camera.fov - 46) > 0.2) {
+          camera.fov = 46;
+          camera.updateProjectionMatrix();
+        }
+        controls.update();
+      } else {
+        controls.enabled = false;
+        const targetFov = isVr ? 72 : fov.vFovDeg;
+        if (Math.abs(camera.fov - targetFov) > 0.1) {
+          camera.fov = targetFov;
+          camera.updateProjectionMatrix();
+        }
+        if (!renderer.xr.isPresenting) {
+          camera.position.set(walkerEnu.x, p.cameraSettings.eyeHeightM, walkerEnu.z);
+          lookEuler.set(
+            p.cameraPitchDeg * DEG2RAD,
+            -p.cameraHeadingDeg * DEG2RAD,
+            0,
+            'YXZ',
+          );
+          camera.quaternion.setFromEuler(lookEuler);
+        }
+      }
+
+      // Update Sun Dome & FOV Cone
+      sunDome.update({
+        focusX: walkerEnu.x,
+        focusZ: walkerEnu.z,
+        dateKey: `${p.dateStr}:${p.originLat.toFixed(3)}:${p.originLng.toFixed(3)}`,
+        dayPath: p.dayPath,
+        telemetry: p.telemetry,
+        cameraHeadingDeg: p.cameraHeadingDeg,
+        cameraPitchDeg: p.cameraPitchDeg,
+        hFovDeg: fov.hFovDeg,
+        vFovDeg: fov.vFovDeg,
+        showSkyArc: p.cameraSettings.showSunArc,
+        showGroundCompass: isAerial,
+        showFovCone: isAerial,
+        cameraPos: camera.position,
+      });
+
+      if (engineRef.current) {
+        if (engineRef.current.aerialRouteMesh) {
+          engineRef.current.aerialRouteMesh.visible = isAerial;
+        }
+        if (engineRef.current.streetRouteMesh) {
+          engineRef.current.streetRouteMesh.visible = !isAerial;
+        }
+        for (const beacon of engineRef.current.stopBeacons) {
+          beacon.group.visible =
+            isAerial || Math.hypot(beacon.x - walkerEnu.x, beacon.z - walkerEnu.z) >= 4.0;
+        }
+      }
+
+      // Update Google 3D Tiles if active
+      if (p.dataSource === 'google3d' && p.googleApiKey.trim()) {
+        googleTiles.update(camera, renderer);
+      }
+
+      // Render standard OR VR Stereoscopic Side-by-Side
+      if (isVr && !renderer.xr.isPresenting) {
+        const size = renderer.getSize(new THREE.Vector2());
+        const halfW = Math.floor(size.x / 2);
+        const h = size.y;
+        const ipdHalf = 0.032;
+
+        camera.aspect = Math.max(0.5, halfW / Math.max(1, h));
+        camera.updateProjectionMatrix();
+
+        const basePos = camera.position.clone();
+        rightVec.set(1, 0, 0).applyQuaternion(camera.quaternion);
+
+        renderer.setScissorTest(true);
+
+        // Left Eye
+        camera.position.copy(basePos).addScaledVector(rightVec, -ipdHalf);
+        renderer.setViewport(0, 0, halfW, h);
+        renderer.setScissor(0, 0, halfW, h);
+        renderer.render(scene, camera);
+
+        // Right Eye
+        camera.position.copy(basePos).addScaledVector(rightVec, ipdHalf);
+        renderer.setViewport(halfW, 0, size.x - halfW, h);
+        renderer.setScissor(halfW, 0, size.x - halfW, h);
+        renderer.render(scene, camera);
+
+        renderer.setScissorTest(false);
+        camera.position.copy(basePos);
+        camera.aspect = size.x / Math.max(1, h);
+        camera.updateProjectionMatrix();
+      } else {
+        const size = renderer.getSize(new THREE.Vector2());
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, size.x, size.y);
+        renderer.render(scene, camera);
+      }
+    });
+
+    return () => {
+      renderer.setAnimationLoop(null);
+      resizeObs.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('dblclick', onDoubleClick);
+      renderer.domElement.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      controls.dispose();
+      osmTiles.clearAll();
+      jooChiatMgr.clear();
+      googleTiles.dispose();
+      sunDome.dispose();
+      groundGeom.dispose();
+      groundMat.dispose();
+      starGeom.dispose();
+      starMat.dispose();
+      envTex.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === host) {
+        host.removeChild(renderer.domElement);
+      }
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Stream Joo Chiat Bundled Heritage District + Outer OSM Horizon or Google 3D Tiles
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    const useGoogle3d = props.dataSource === 'google3d' && Boolean(props.googleApiKey.trim());
+    const inJooChiat = isInsideJooChiatBbox(props.originLat, props.originLng);
+
+    engine.osmTiles.root.visible = !useGoogle3d;
+    engine.jooChiatMgr.root.visible = !useGoogle3d && inJooChiat;
+    engine.googleTiles.root.visible = useGoogle3d;
+
+    if (useGoogle3d) {
+      engine.googleTiles.enable(
+        props.googleApiKey,
+        props.originLat,
+        props.originLng,
+        engine.camera,
+        engine.renderer,
+      );
+    } else {
+      if (inJooChiat) {
+        engine.jooChiatMgr
+          .ensureLoaded(props.originLat, props.originLng)
+          .then(() => engine.requestRender(true))
+          .catch(() => undefined);
+      } else {
+        engine.jooChiatMgr.clear();
+      }
+      engine.osmTiles.updateCenter(
+        props.walkerLat,
+        props.walkerLng,
+        props.originLat,
+        props.originLng,
+        (status) => {
+          propsRef.current.onTileStatus(status);
+          engine.requestRender(true);
+        },
+        inJooChiat ? JOO_CHIAT_BBOX : undefined,
+      );
+    }
+    engine.requestRender(true);
+  }, [
+    props.dataSource,
+    props.googleApiKey,
+    props.originLat,
+    props.originLng,
+    props.walkerLat,
+    props.walkerLng,
+    props.onTileStatus,
+  ]);
+
+  // Trigger render whenever camera, solar state, atmosphere, or view mode changes
+  useEffect(() => {
+    engineRef.current?.requestRender(false);
+  }, [
+    props.viewMode,
+    props.walkerLat,
+    props.walkerLng,
+    props.cameraHeadingDeg,
+    props.cameraPitchDeg,
+    props.cameraSettings,
+    props.atmosphere,
+    props.dateStr,
+    props.telemetry,
+    props.stops,
+    props.legs,
+    props.activeStopIndex,
+  ]);
+
+  // Smoothly center Aerial Orbit target on active stop/origin when entering Aerial mode or changing city
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const key = `${props.originLat.toFixed(4)}:${props.originLng.toFixed(4)}:${props.viewMode}`;
+    if (props.viewMode === 'aerial' && engine.lastAerialTargetKey !== key) {
+      engine.lastAerialTargetKey = key;
+      const enu = latLngToEnu(props.walkerLat, props.walkerLng, props.originLat, props.originLng);
+      const inJooChiat = isInsideJooChiatBbox(props.originLat, props.originLng);
+      engine.controls.target.set(enu.x, inJooChiat ? 8 : 12, enu.z);
+      if (inJooChiat) {
+        engine.camera.position.set(enu.x + 105, 105, enu.z + 135);
+      } else {
+        engine.camera.position.set(enu.x + 175, 195, enu.z + 220);
+      }
+      engine.controls.update();
+      engine.requestRender(false);
+    }
+  }, [props.viewMode, props.originLat, props.originLng, props.walkerLat, props.walkerLng]);
+
+  // Rebuild 3D Route Ribbon & Numbered Stop Beacons
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    while (engine.routeGroup.children.length > 0) {
+      const ch = engine.routeGroup.children[0];
+      engine.routeGroup.remove(ch);
+      ch.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
+          o.geometry?.dispose();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material?.dispose();
+        }
+      });
+    }
+    engine.stopHitTargets = [];
+    engine.aerialRouteMesh = null;
+    engine.streetRouteMesh = null;
+    engine.stopBeacons = [];
+
+    // Keep each leg separate so out-and-back segments never spline-loop across buildings
+    const polylines: Array<Array<{ x: number; z: number }>> = [];
+    if (props.legs.length > 0) {
+      for (const leg of props.legs) {
+        const pts: Array<{ x: number; z: number }> = [];
+        for (const [lng, lat] of leg.coordinates) {
+          pts.push(latLngToEnu(lat, lng, props.originLat, props.originLng));
+        }
+        if (pts.length >= 2) polylines.push(pts);
+      }
+    } else if (props.stops.length >= 2) {
+      polylines.push(
+        props.stops.map((s) => latLngToEnu(s.lat, s.lng, props.originLat, props.originLng)),
+      );
+    }
+
+    const isAerialNow = propsRef.current.viewMode === 'aerial';
+
+    const aerialGeom = buildFlatRouteGeometry(polylines, 0.9, 0.26);
+    if (aerialGeom) {
+      const aerialMat = new THREE.MeshBasicMaterial({
+        color: '#3eb489',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const aerialMesh = new THREE.Mesh(aerialGeom, aerialMat);
+      aerialMesh.visible = isAerialNow;
+      engine.aerialRouteMesh = aerialMesh;
+      engine.routeGroup.add(aerialMesh);
+    }
+
+    const streetGeom = buildFlatRouteGeometry(polylines, 0.28, 0.23);
+    if (streetGeom) {
+      const streetMat = new THREE.MeshBasicMaterial({
+        color: '#3eb489',
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const streetMesh = new THREE.Mesh(streetGeom, streetMat);
+      streetMesh.visible = !isAerialNow;
+      engine.streetRouteMesh = streetMesh;
+      engine.routeGroup.add(streetMesh);
+    }
+
+    const walkerNowEnu = latLngToEnu(
+      propsRef.current.walkerLat,
+      propsRef.current.walkerLng,
+      props.originLat,
+      props.originLng,
+    );
+
+    // Stop Beacons
+    props.stops.forEach((stop, idx) => {
+      const enu = latLngToEnu(stop.lat, stop.lng, props.originLat, props.originLng);
+      const isActive = idx === props.activeStopIndex;
+
+      const poleGeom = new THREE.CylinderGeometry(0.18, 0.18, 12, 8);
+      const poleMat = new THREE.MeshBasicMaterial({
+        color: isActive ? '#f2a93b' : '#3eb489',
+        transparent: true,
+        opacity: 0.85,
+      });
+      const pole = new THREE.Mesh(poleGeom, poleMat);
+      pole.position.set(enu.x, 6, enu.z);
+      pole.userData = { stopIndex: idx };
+
+      const ringGeom = new THREE.RingGeometry(1.4, 2.2, 24);
+      ringGeom.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: isActive ? '#f2a93b' : '#3eb489',
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeom, ringMat);
+      ring.position.set(enu.x, 0.28, enu.z);
+
+      const badge = makeStopSprite(idx + 1, isActive);
+      badge.position.set(enu.x, 14.5, enu.z);
+      badge.userData = { stopIndex: idx };
+
+      const beaconGroup = new THREE.Group();
+      beaconGroup.add(pole, ring, badge);
+      beaconGroup.visible =
+        isAerialNow || Math.hypot(enu.x - walkerNowEnu.x, enu.z - walkerNowEnu.z) >= 4.0;
+
+      engine.stopBeacons.push({ group: beaconGroup, x: enu.x, z: enu.z });
+      engine.routeGroup.add(beaconGroup);
+      engine.stopHitTargets.push(pole, badge);
+    });
+    engine.requestRender(false);
+  }, [props.stops, props.legs, props.activeStopIndex, props.originLat, props.originLng]);
+
+  const handleToggleWebXr = async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const navXr = (navigator as unknown as { xr?: { requestSession: (m: string, o?: object) => Promise<any> } }).xr;
+    if (!navXr) return;
+    try {
+      if (xrActive) {
+        const sess = engine.renderer.xr.getSession();
+        await sess?.end();
+        setXrActive(false);
+      } else {
+        const session = await navXr.requestSession('immersive-vr', {
+          optionalFeatures: ['local-floor', 'bounded-floor'],
+        });
+        await engine.renderer.xr.setSession(session);
+        setXrActive(true);
+        session.addEventListener('end', () => setXrActive(false));
+      }
+    } catch {
+      setXrActive(false);
+    }
+  };
+
+  return (
+    <div ref={hostRef} className="scene-canvas-host" data-testid="scene-3d-host">
+      {props.viewMode === 'vr' && (
+        <>
+          <div className="vr-split-divider" aria-hidden="true" />
+          <div className="vr-action-bar">
+            <span className="mono" style={{ color: '#f2f0eb' }}>
+              VR 360° Stereoscopic
+            </span>
+            <span style={{ color: '#9ca0a8' }}>Drag to look · WASD to walk</span>
+            {xrSupported && (
+              <button
+                type="button"
+                className="pill-btn is-active"
+                onClick={handleToggleWebXr}
+              >
+                {xrActive ? 'Exit VR Headset' : 'Enter WebXR Headset'}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
