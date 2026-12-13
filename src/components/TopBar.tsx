@@ -177,7 +177,7 @@ export function TopBar({
             id="location-search-input"
             type="text"
             className="search-input"
-            placeholder="Search Joo Chiat streets, landmarks, or anywhere…"
+            placeholder="Search Joo Chiat, Chinatown, or anywhere…"
             value={query}
             onChange={(e) => {
               const val = e.target.value;
@@ -214,7 +214,7 @@ export function TopBar({
             {matchingLandmarks.length > 0 && (
               <>
                 <div className="section-label" style={{ padding: '4px 9px 2px' }}>
-                  Joo Chiat Photo Hotspots
+                  Singapore Heritage Photo Hotspots
                 </div>
                 {matchingLandmarks.map((lm) => (
                   <button
@@ -292,7 +292,7 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Right Controls: Search (mobile) + Joo Chiat Walks + Hotspots + Hybrid Source + Right Drawer Toggle */}
+      {/* Right Controls: Search (mobile) + Singapore Walks + Hotspots + Hybrid Source + Right Drawer Toggle */}
       <div className="topbar-actions">
         <button
           id="mobile-search-toggle-btn"
@@ -300,7 +300,7 @@ export function TopBar({
           className={`icon-btn mobile-search-trigger ${mobileSearchOpen ? 'is-active' : ''}`}
           onClick={() => setMobileSearchOpen((v) => !v)}
           aria-label="Toggle location search"
-          title="Search Joo Chiat or anywhere"
+          title="Search Joo Chiat, Chinatown, or anywhere"
         >
           <Search size={15} />
         </button>
@@ -319,7 +319,7 @@ export function TopBar({
           {presetsOpen && (
             <div className="presets-popover">
               <div className="section-label" style={{ padding: '4px 8px 4px' }}>
-                Joo Chiat Curated PhotoWalks
+                Curated Singapore PhotoWalks
               </div>
               {presets.map((p) => (
                 <button
@@ -331,7 +331,19 @@ export function TopBar({
                     setPresetsOpen(false);
                   }}
                 >
-                  <span className="dropdown-item-title">{p.name}</span>
+                  <span className="dropdown-item-title">
+                    {p.name}
+                    <span
+                      style={{
+                        marginLeft: 6,
+                        fontSize: 9.5,
+                        color: '#9ca0a8',
+                        fontWeight: 500,
+                      }}
+                    >
+                      ({p.city.replace(', SG', '')})
+                    </span>
+                  </span>
                   <span className="dropdown-item-sub">
                     {p.stops.length} stops · {p.description}
                   </span>
@@ -346,7 +358,7 @@ export function TopBar({
                   borderTop: '1px solid rgba(255,255,255,0.08)',
                 }}
               >
-                Quick-Jump Joo Chiat Hotspots
+                Quick-Jump Heritage Hotspots
               </div>
               {landmarks.map((lm) => (
                 <button
@@ -366,7 +378,8 @@ export function TopBar({
                     <span>{lm.name}</span>
                   </span>
                   <span className="dropdown-item-sub">
-                    {lm.street} · {lm.bestWindow} · {lm.focalLengthMm}mm
+                    {lm.district === 'chinatown' ? 'Chinatown' : 'Joo Chiat'} · {lm.street} ·{' '}
+                    {lm.bestWindow} · {lm.focalLengthMm}mm
                   </span>
                 </button>
               ))}

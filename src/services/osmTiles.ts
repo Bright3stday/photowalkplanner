@@ -18,7 +18,7 @@ const UV_SCALE_METERS = 16;
 
 let cachedTileTemplatePromise: Promise<string> | null = null;
 
-async function getOpenFreeMapTileTemplate(): Promise<string> {
+export async function getOpenFreeMapTileTemplate(): Promise<string> {
   if (!cachedTileTemplatePromise) {
     cachedTileTemplatePromise = fetch('https://tiles.openfreemap.org/planet')
       .then((res) => {

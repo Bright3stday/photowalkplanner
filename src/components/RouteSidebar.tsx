@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Crosshair,
@@ -10,10 +11,24 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useRef } from 'react';
-import type { RouteStop, WalkTimeline } from '../types/photowalk.ts';
+import { useMemo, useRef } from 'react';
+import type { CanyonSettings, RouteStop, WalkTimeline } from '../types/photowalk.ts';
+import {
+  checkNoteLightMismatch,
+  facadeLight,
+  facadeWindows,
+  generateStopLightSummary,
+  normalizeStreetBearing,
+} from '../utils/facadeLight.ts';
 import { formatUtcOffset } from '../utils/geo.ts';
-import { formatMinutesHHMM, parseHHMMToMinutes } from '../utils/solar.ts';
+import {
+  appSunFn,
+  computeShadowRatio,
+  formatMinutesHHMM,
+  localMidnightToUtcDate,
+  localToUtcDate,
+  parseHHMMToMinutes,
+} from '../utils/solar.ts';
 
 interface RouteSidebarProps {
   open: boolean;
@@ -26,6 +41,8 @@ interface RouteSidebarProps {
   timeline: WalkTimeline;
   activeStopIndex: number;
   isRouting: boolean;
+  canyonSettings: CanyonSettings;
+  solarNoonMinutes: number | null;
   onClose: () => void;
   onChangeDate: (dateStr: string) => void;
   onChangeStartMinutes: (minutes: number) => void;
@@ -58,6 +75,8 @@ export function RouteSidebar({
   timeline,
   activeStopIndex,
   isRouting,
+  canyonSettings,
+  solarNoonMinutes,
   onClose,
   onChangeDate,
   onChangeStartMinutes,
@@ -78,6 +97,31 @@ export function RouteSidebar({
 
   const distKm = (timeline.totalDistanceM / 1000).toFixed(2);
   const totalMins = Math.round(timeline.totalMinutes);
+
+  const stopWindowsKey = stops
+    .map(
+      (s) =>
+        `${s.id}:${s.lat.toFixed(5)}:${s.lng.toFixed(5)}:${(s.streetBearingDeg ?? s.headingDeg).toFixed(1)}`,
+    )
+    .join('|');
+
+  const stopDailyWindows = useMemo(() => {
+    const localMidnightUtc = localMidnightToUtcDate(dateStr, utcOffsetMinutes);
+    return stops.map((stop) => {
+      const bearing = normalizeStreetBearing(stop.streetBearingDeg ?? stop.headingDeg);
+      return facadeWindows(localMidnightUtc, stop.lat, stop.lng, bearing, appSunFn, {
+        canyonWidthM: canyonSettings.canyonWidthM,
+        oppositeHeightM: canyonSettings.oppositeHeightM,
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    dateStr,
+    utcOffsetMinutes,
+    canyonSettings.canyonWidthM,
+    canyonSettings.oppositeHeightM,
+    stopWindowsKey,
+  ]);
 
   return (
     <aside
@@ -181,6 +225,35 @@ export function RouteSidebar({
         {stops.map((stop, idx) => {
           const sched = timeline.stops[idx];
           const isActive = idx === activeStopIndex;
+          const streetBearing = normalizeStreetBearing(stop.streetBearingDeg ?? stop.headingDeg);
+          const windows = stopDailyWindows[idx];
+          const canyonOpts = {
+            canyonWidthM: canyonSettings.canyonWidthM,
+            oppositeHeightM: canyonSettings.oppositeHeightM,
+          };
+          const arriveFacade = sched
+            ? facadeLight(
+                localToUtcDate(dateStr, sched.arriveMinutes, utcOffsetMinutes),
+                stop.lat,
+                stop.lng,
+                streetBearing,
+                appSunFn,
+                canyonOpts,
+              )
+            : null;
+          const shadowRatio = sched ? computeShadowRatio(sched.arrivalSunAltitudeDeg) : null;
+          const generatedLine = arriveFacade
+            ? generateStopLightSummary(arriveFacade, shadowRatio)
+            : null;
+          const noteWarning = sched
+            ? checkNoteLightMismatch(
+                stop.notes,
+                sched.arrivalSunAltitudeDeg,
+                sched.arriveMinutes,
+                solarNoonMinutes,
+              )
+            : null;
+
           return (
             <div
               key={stop.id}
@@ -196,6 +269,15 @@ export function RouteSidebar({
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => onUpdateStop(idx, { name: e.target.value })}
                 />
+              </div>
+
+              <div className="stop-street-row">
+                <span className="stop-street-name" title={stop.streetName ?? 'Using saved camera heading'}>
+                  {stop.streetName ? stop.streetName : 'Cam heading fallback'}
+                </span>
+                <span className="mono" style={{ flexShrink: 0, color: '#9ca0a8' }}>
+                  {Math.round(streetBearing)}° axis
+                </span>
               </div>
 
               {sched && (
@@ -214,6 +296,32 @@ export function RouteSidebar({
                 </div>
               )}
 
+              {windows && arriveFacade && (
+                <div className="stop-facade-panel">
+                  {windows.facades.map((fw, fIdx) => {
+                    const st = arriveFacade.facades[fIdx];
+                    const isLitNow = arriveFacade.litFacade?.side === st.side && st.state !== 'shade';
+                    const colonIdx = fw.summary.indexOf(': ');
+                    const sideTitle = colonIdx >= 0 ? fw.summary.slice(0, colonIdx) : `${fw.facingCardinal}-facing (${fw.buildingSideCardinal} side)`;
+                    const windowBody = colonIdx >= 0 ? fw.summary.slice(colonIdx + 2) : fw.summary;
+                    return (
+                      <div
+                        key={fw.side}
+                        className={`stop-facade-row ${isLitNow ? 'is-lit' : ''}`}
+                      >
+                        <div className="stop-facade-head">
+                          <span className="stop-facade-side">{sideTitle}</span>
+                          <span className={`stop-facade-state state-${st.state}`}>
+                            {st.stateLabel}
+                          </span>
+                        </div>
+                        <div className="stop-facade-windows">{windowBody}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               <textarea
                 className="stop-notes-input"
                 placeholder="Shot framing & lighting notes…"
@@ -221,6 +329,17 @@ export function RouteSidebar({
                 onClick={(e) => e.stopPropagation()}
                 onChange={(e) => onUpdateStop(idx, { notes: e.target.value })}
               />
+
+              {generatedLine && (
+                <div className="stop-generated-line">{generatedLine}</div>
+              )}
+
+              {noteWarning && (
+                <div className="stop-note-warning" role="status">
+                  <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>{noteWarning.message}</span>
+                </div>
+              )}
 
               <div className="stop-actions-row" onClick={(e) => e.stopPropagation()}>
                 <div className="dwell-stepper">

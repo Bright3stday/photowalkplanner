@@ -36,6 +36,11 @@ export interface CameraSettings {
   showSunArc: boolean;
 }
 
+export interface CanyonSettings {
+  canyonWidthM: number;
+  oppositeHeightM: number;
+}
+
 export interface RouteStop {
   id: string;
   name: string;
@@ -45,6 +50,8 @@ export interface RouteStop {
   headingDeg: number;
   pitchDeg: number;
   focalLengthMm?: number;
+  streetName?: string;
+  streetBearingDeg?: number;
   notes: string;
 }
 
@@ -168,6 +175,7 @@ export interface JooChiatLandmark {
   id: string;
   name: string;
   street: string;
+  district?: 'joo-chiat' | 'chinatown';
   lat: number;
   lng: number;
   headingDeg: number;

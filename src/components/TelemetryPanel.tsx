@@ -3,6 +3,7 @@ import type {
   AspectRatioKey,
   AtmospherePreset,
   CameraSettings,
+  CanyonSettings,
   CompositionGuide,
   SensorFormat,
   SunTelemetry,
@@ -17,10 +18,12 @@ interface TelemetryPanelProps {
   atmosphere: AtmospherePreset;
   cameraHeadingDeg: number;
   cameraSettings: CameraSettings;
+  canyonSettings: CanyonSettings;
   onClose: () => void;
   onChangeAtmosphere: (a: AtmospherePreset) => void;
   onJumpToMinutes: (minutes: number) => void;
   onUpdateCamera: (patch: Partial<CameraSettings>) => void;
+  onChangeCanyon: (next: CanyonSettings) => void;
 }
 
 const ATMOSPHERES: Array<{ id: AtmospherePreset; label: string }> = [
@@ -50,10 +53,12 @@ export function TelemetryPanel({
   atmosphere,
   cameraHeadingDeg,
   cameraSettings,
+  canyonSettings,
   onClose,
   onChangeAtmosphere,
   onJumpToMinutes,
   onUpdateCamera,
+  onChangeCanyon,
 }: TelemetryPanelProps) {
   const fov = computeOpticalFov(
     cameraSettings.sensor,
@@ -205,6 +210,63 @@ export function TelemetryPanel({
               </button>
             ))}
           </div>
+        </div>
+
+        {/* Street Canyon Settings (feeds facadeLight & facadeWindows) */}
+        <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <span className="section-label">Street Canyon</span>
+            <span className="mono" style={{ fontSize: 10.5, color: '#9ca0a8' }}>
+              H/W {(canyonSettings.oppositeHeightM / canyonSettings.canyonWidthM).toFixed(2)}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
+            <span className="field-label">Canyon Width</span>
+            <span className="mono" style={{ fontSize: 11, color: '#f2a93b', fontWeight: 600 }}>
+              {canyonSettings.canyonWidthM} m
+            </span>
+          </div>
+          <input
+            id="canyon-width-slider"
+            type="range"
+            min={8}
+            max={20}
+            step={1}
+            value={canyonSettings.canyonWidthM}
+            onChange={(e) =>
+              onChangeCanyon({
+                ...canyonSettings,
+                canyonWidthM: Number(e.target.value),
+              })
+            }
+            className="precision-slider"
+            aria-label="Canyon width in meters"
+            style={{ marginBottom: 8 }}
+          />
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
+            <span className="field-label">Opposite Row Height</span>
+            <span className="mono" style={{ fontSize: 11, color: '#f2a93b', fontWeight: 600 }}>
+              {canyonSettings.oppositeHeightM} m
+            </span>
+          </div>
+          <input
+            id="opposite-height-slider"
+            type="range"
+            min={6}
+            max={20}
+            step={1}
+            value={canyonSettings.oppositeHeightM}
+            onChange={(e) =>
+              onChangeCanyon({
+                ...canyonSettings,
+                oppositeHeightM: Number(e.target.value),
+              })
+            }
+            className="precision-slider"
+            aria-label="Opposite row height in meters"
+          />
         </div>
 
         {/* Virtual Camera & Optics */}

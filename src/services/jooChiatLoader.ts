@@ -1,7 +1,10 @@
 import earcut from 'earcut';
 import * as THREE from 'three';
 import { getArchitecturalTextures, getShophouseTextures } from '../three/facadeTextures.ts';
+import type { RoadPolyline } from '../utils/facadeLight.ts';
 import { latLngToEnu } from '../utils/geo.ts';
+
+export type BundledDistrictId = 'joo-chiat' | 'chinatown';
 
 export interface GeoBbox {
   minLat: number;
@@ -17,13 +20,29 @@ export const JOO_CHIAT_BBOX: GeoBbox = {
   maxLng: 103.9078,
 };
 
+export const CHINATOWN_BBOX: GeoBbox = {
+  minLat: 1.2765,
+  maxLat: 1.2875,
+  minLng: 103.839,
+  maxLng: 103.8505,
+};
+
+function isInsideBbox(lat: number, lng: number, bbox: GeoBbox): boolean {
+  return lat >= bbox.minLat && lat <= bbox.maxLat && lng >= bbox.minLng && lng <= bbox.maxLng;
+}
+
 export function isInsideJooChiatBbox(lat: number, lng: number): boolean {
-  return (
-    lat >= JOO_CHIAT_BBOX.minLat &&
-    lat <= JOO_CHIAT_BBOX.maxLat &&
-    lng >= JOO_CHIAT_BBOX.minLng &&
-    lng <= JOO_CHIAT_BBOX.maxLng
-  );
+  return isInsideBbox(lat, lng, JOO_CHIAT_BBOX);
+}
+
+export function isInsideChinatownBbox(lat: number, lng: number): boolean {
+  return isInsideBbox(lat, lng, CHINATOWN_BBOX);
+}
+
+export function getBundledDistrictAt(lat: number, lng: number): BundledDistrictId | null {
+  if (isInsideJooChiatBbox(lat, lng)) return 'joo-chiat';
+  if (isInsideChinatownBbox(lat, lng)) return 'chinatown';
+  return null;
 }
 
 interface RawBuilding {
@@ -38,6 +57,7 @@ interface RawRoad {
   c: [number, number][];
   w: number;
   cls: 'major' | 'street' | 'foot';
+  n?: string;
 }
 
 interface RawPark {
@@ -316,18 +336,36 @@ function appendRoadRibbon(
   }
 }
 
-let cachedDatasetPromise: Promise<JooChiatDataset> | null = null;
+const cachedDatasetPromises = new Map<BundledDistrictId, Promise<JooChiatDataset>>();
 
-async function fetchJooChiatDataset(): Promise<JooChiatDataset> {
-  if (!cachedDatasetPromise) {
-    cachedDatasetPromise = fetch(`${import.meta.env.BASE_URL}data/joo-chiat-district.json`).then(
-      (res) => {
-        if (!res.ok) throw new Error(`Joo Chiat dataset HTTP ${res.status}`);
-        return res.json() as Promise<JooChiatDataset>;
-      },
-    );
+async function fetchDistrictDataset(districtId: BundledDistrictId): Promise<JooChiatDataset> {
+  let promise = cachedDatasetPromises.get(districtId);
+  if (!promise) {
+    const filename =
+      districtId === 'chinatown' ? 'chinatown-district.json' : 'joo-chiat-district.json';
+    promise = fetch(`${import.meta.env.BASE_URL}data/${filename}`).then((res) => {
+      if (!res.ok) throw new Error(`${districtId} dataset HTTP ${res.status}`);
+      return res.json() as Promise<JooChiatDataset>;
+    });
+    cachedDatasetPromises.set(districtId, promise);
   }
-  return cachedDatasetPromise;
+  return promise;
+}
+
+export async function getBundledNamedRoadsAt(
+  lat: number,
+  lng: number,
+): Promise<RoadPolyline[]> {
+  const district = getBundledDistrictAt(lat, lng);
+  if (!district) return [];
+  const dataset = await fetchDistrictDataset(district);
+  const named: RoadPolyline[] = [];
+  for (const r of dataset.roads) {
+    if (r.n && r.c.length >= 2) {
+      named.push({ name: r.n, coordinates: r.c });
+    }
+  }
+  return named;
 }
 
 export class JooChiatDistrictManager {
@@ -336,11 +374,11 @@ export class JooChiatDistrictManager {
   private shophouseMat: THREE.MeshStandardMaterial | null = null;
   private modernMat: THREE.MeshStandardMaterial | null = null;
   private nightGlow = 0;
-  private loading = false;
+  private activeLoadToken = 0;
 
   constructor() {
     this.root = new THREE.Group();
-    this.root.name = 'joo-chiat-heritage-district';
+    this.root.name = 'heritage-district-bundle';
   }
 
   setNightGlow(factor01: number) {
@@ -368,15 +406,21 @@ export class JooChiatDistrictManager {
     }
   }
 
-  async ensureLoaded(originLat: number, originLng: number): Promise<void> {
-    const key = `${originLat.toFixed(5)}:${originLng.toFixed(5)}`;
-    if (this.builtKey === key || this.loading) return;
-    this.loading = true;
+  async ensureLoaded(
+    originLat: number,
+    originLng: number,
+    districtId?: BundledDistrictId,
+  ): Promise<void> {
+    const targetDistrict = districtId ?? getBundledDistrictAt(originLat, originLng) ?? 'joo-chiat';
+    const key = `${targetDistrict}:${originLat.toFixed(5)}:${originLng.toFixed(5)}`;
+    if (this.builtKey === key) return;
+    const token = ++this.activeLoadToken;
 
-    try {
-      const dataset = await fetchJooChiatDataset();
-      this.clear();
-      this.builtKey = key;
+    const dataset = await fetchDistrictDataset(targetDistrict);
+    if (token !== this.activeLoadToken) return;
+
+    this.clear();
+    this.builtKey = key;
 
       const shopWallAcc = createAccumulator();
       const shopRoofAcc = createAccumulator();
@@ -533,6 +577,7 @@ export class JooChiatDistrictManager {
           vertexColors: true,
           roughness: 0.92,
           metalness: 0.04,
+          shadowSide: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(shopWallGeom, this.shophouseMat);
         mesh.castShadow = true;
@@ -544,7 +589,12 @@ export class JooChiatDistrictManager {
       if (shopRoofGeom) {
         const mesh = new THREE.Mesh(
           shopRoofGeom,
-          new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.04 }),
+          new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.88,
+            metalness: 0.04,
+            shadowSide: THREE.DoubleSide,
+          }),
         );
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -563,6 +613,7 @@ export class JooChiatDistrictManager {
           vertexColors: true,
           roughness: 0.88,
           metalness: 0.14,
+          shadowSide: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(modWallGeom, this.modernMat);
         mesh.castShadow = true;
@@ -574,14 +625,16 @@ export class JooChiatDistrictManager {
       if (modRoofGeom) {
         const mesh = new THREE.Mesh(
           modRoofGeom,
-          new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.05 }),
+          new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.92,
+            metalness: 0.05,
+            shadowSide: THREE.DoubleSide,
+          }),
         );
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         this.root.add(mesh);
       }
-    } finally {
-      this.loading = false;
-    }
   }
 }

@@ -7,7 +7,8 @@ import type {
   SunTelemetry,
   SunWindowMark,
 } from '../types/photowalk.ts';
-import { DEG2RAD, normalizeHeadingDeg, normalizeSigned180 } from './geo.ts';
+import { describeLight, type SunFn } from './facadeLight.ts';
+import { DEG2RAD, normalizeHeadingDeg } from './geo.ts';
 
 const CARDINALS = [
   'N',
@@ -196,68 +197,25 @@ export function computeEvEstimate(
   return Math.round(ev * 10) / 10;
 }
 
+export const appSunFn: SunFn = (date, lat, lng) => {
+  // SunCalc v2 returns degrees with azimuth clockwise from North
+  const pos = getPosition(date, lat, lng);
+  return {
+    azimuthDeg: normalizeHeadingDeg(pos.azimuth),
+    altitudeDeg: pos.altitude,
+  };
+};
+
+export function localMidnightToUtcDate(dateStr: string, utcOffsetMinutes: number): Date {
+  return localToUtcDate(dateStr, 0, utcOffsetMinutes);
+}
+
 export function getSubjectLightingRelation(
   sunAzimuthDeg: number,
   sunAltitudeDeg: number,
   cameraHeadingDeg: number,
 ): SubjectLightingRelation {
-  const diff = normalizeSigned180(sunAzimuthDeg - cameraHeadingDeg);
-  const absDiff = Math.abs(diff);
-
-  if (sunAltitudeDeg < -0.8) {
-    return {
-      label: 'Ambient Twilight / City Glow',
-      shortLabel: 'TWILIGHT',
-      relativeAngleDeg: Math.round(absDiff),
-      description: 'Sun is below horizon; sky gradient and facade lighting dominate.',
-    };
-  }
-  if (sunAltitudeDeg > 68) {
-    return {
-      label: 'Overhead Top-Light',
-      shortLabel: 'OVERHEAD',
-      relativeAngleDeg: Math.round(absDiff),
-      description: 'Short vertical shadows directly beneath cornices and awnings.',
-    };
-  }
-  if (absDiff <= 28) {
-    return {
-      label: 'Direct Backlit (Into Sun)',
-      shortLabel: 'BACKLIT',
-      relativeAngleDeg: Math.round(absDiff),
-      description: 'Strong silhouettes, rim highlights, and potential lens flare.',
-    };
-  }
-  if (absDiff <= 65) {
-    return {
-      label: '3/4 Rim Backlit',
-      shortLabel: 'RIM LIT',
-      relativeAngleDeg: Math.round(absDiff),
-      description: 'Glowing architectural edges with dramatic street-canyon depth.',
-    };
-  }
-  if (absDiff <= 115) {
-    return {
-      label: 'Cross / Side-Lit Relief',
-      shortLabel: 'SIDELIT',
-      relativeAngleDeg: Math.round(absDiff),
-      description: 'Maximum facade texture, long shadows across the street.',
-    };
-  }
-  if (absDiff <= 152) {
-    return {
-      label: '3/4 Sculpted Front-Light',
-      shortLabel: '3/4 FRONT',
-      relativeAngleDeg: Math.round(absDiff),
-      description: 'Balanced warm key light with soft modeling on facades.',
-    };
-  }
-  return {
-    label: 'Direct Front-Lit',
-    shortLabel: 'FRONTLIT',
-    relativeAngleDeg: Math.round(absDiff),
-    description: 'Sun is behind the camera; evenly illuminated building fronts.',
-  };
+  return describeLight(sunAzimuthDeg, sunAltitudeDeg, cameraHeadingDeg);
 }
 
 export function getSunTelemetry(
@@ -453,12 +411,12 @@ export function getThreeSunAppearance(
     intensity = 0;
   } else if (altitudeDeg < 4) {
     const t = (altitudeDeg + 2) / 6;
-    intensity = 0.15 + t * 1.95;
+    intensity = 0.2 + t * 2.5;
   } else if (altitudeDeg < 25) {
     const t = (altitudeDeg - 4) / 21;
-    intensity = 2.1 + t * 1.3;
+    intensity = 2.7 + t * 1.1;
   } else {
-    intensity = 3.4;
+    intensity = 3.8;
   }
 
   const atmoMult =
@@ -467,16 +425,25 @@ export function getThreeSunAppearance(
       : atmosphere === 'hazy'
         ? 0.82
         : atmosphere === 'cloudy'
-          ? 0.56
-          : 0.28;
+          ? 0.52
+          : 0.24;
   intensity *= atmoMult;
+
+  const baseAmbientDay =
+    atmosphere === 'clear'
+      ? 0.36
+      : atmosphere === 'hazy'
+        ? 0.48
+        : atmosphere === 'cloudy'
+          ? 0.62
+          : 0.72;
 
   const ambientBase =
     altitudeDeg < -6
-      ? 0.32
+      ? 0.24
       : altitudeDeg < 0
-        ? 0.32 + ((altitudeDeg + 6) / 6) * 0.42
-        : 0.74 + Math.min(1, altitudeDeg / 25) * 0.45;
+        ? 0.24 + ((altitudeDeg + 6) / 6) * 0.22
+        : baseAmbientDay + Math.min(1, altitudeDeg / 30) * 0.24;
 
   const toHex = (c: number) =>
     Math.round(Math.max(0, Math.min(1, c)) * 255)

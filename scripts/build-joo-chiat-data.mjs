@@ -204,7 +204,13 @@ async function main() {
         cls = 'foot';
         w = 2.0;
       }
-      roads.push({ c: rawCoords, w, cls });
+      const roadName =
+        typeof tags.name === 'string' && tags.name.trim()
+          ? tags.name.trim()
+          : typeof tags['name:en'] === 'string' && tags['name:en'].trim()
+            ? tags['name:en'].trim()
+            : undefined;
+      roads.push(roadName ? { c: rawCoords, w, cls, n: roadName } : { c: rawCoords, w, cls });
       continue;
     }
 

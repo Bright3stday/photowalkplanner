@@ -310,6 +310,11 @@ export function parseWalkFromJson(raw: string): SerializedWalk | null {
       headingDeg: typeof s.headingDeg === 'number' ? s.headingDeg : 0,
       pitchDeg: typeof s.pitchDeg === 'number' ? s.pitchDeg : 2,
       focalLengthMm: typeof s.focalLengthMm === 'number' ? s.focalLengthMm : 35,
+      streetName: typeof s.streetName === 'string' && s.streetName ? s.streetName : undefined,
+      streetBearingDeg:
+        typeof s.streetBearingDeg === 'number' && Number.isFinite(s.streetBearingDeg)
+          ? s.streetBearingDeg
+          : undefined,
       notes: typeof s.notes === 'string' ? s.notes : '',
     }));
     return {

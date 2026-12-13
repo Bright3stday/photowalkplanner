@@ -11,13 +11,15 @@ import { TelemetryPanel } from './components/TelemetryPanel.tsx';
 import { TimeWalkDock } from './components/TimeWalkDock.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { ViewfinderOverlay } from './components/ViewfinderOverlay.tsx';
-import { JOO_CHIAT_LANDMARKS, PHOTOWALK_PRESETS } from './data/presets.ts';
+import { PHOTOWALK_PRESETS, SINGAPORE_LANDMARKS } from './data/presets.ts';
 import { getStoredGoogleApiKey, saveGoogleApiKey } from './services/googleMaps.ts';
-import { isInsideJooChiatBbox } from './services/jooChiatLoader.ts';
+import { isInsideChinatownBbox, isInsideJooChiatBbox } from './services/jooChiatLoader.ts';
 import { fetchPedestrianRouteLegs } from './services/routing.ts';
+import { resolveStopStreet } from './services/streetLookup.ts';
 import type {
   AtmospherePreset,
   CameraSettings,
+  CanyonSettings,
   DataSourceMode,
   GeocodingResult,
   JooChiatLandmark,
@@ -74,6 +76,10 @@ export function App() {
   const [walkingSpeedKmh, setWalkingSpeedKmh] = useState(initialPreset.walkingSpeedKmh);
   const [syncSunToRoute, setSyncSunToRoute] = useState(true);
   const [atmosphere, setAtmosphere] = useState<AtmospherePreset>('clear');
+  const [canyonSettings, setCanyonSettings] = useState<CanyonSettings>({
+    canyonWidthM: 12,
+    oppositeHeightM: 9,
+  });
 
   const [stops, setStops] = useState<RouteStop[]>(initialPreset.stops);
   const [legs, setLegs] = useState<RoutedLeg[]>([]);
@@ -337,6 +343,25 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeStopIndex, stops.length, handleSelectStop]);
 
+  const refreshStopStreet = useCallback(
+    (stopId: string, lat: number, lng: number, fallbackHeadingDeg: number) => {
+      void resolveStopStreet(lat, lng, fallbackHeadingDeg).then((res) => {
+        setStops((old) =>
+          old.map((s) =>
+            s.id === stopId && Math.abs(s.lat - lat) < 1e-6 && Math.abs(s.lng - lng) < 1e-6
+              ? {
+                  ...s,
+                  streetName: res.streetName,
+                  streetBearingDeg: res.streetBearingDeg,
+                }
+              : s,
+          ),
+        );
+      });
+    },
+    [],
+  );
+
   const handleSelectPreset = (preset: PhotowalkPreset) => {
     setIsPlayingWalk(false);
     setIsPlayingSolar(false);
@@ -368,7 +393,14 @@ export function App() {
   const handleSelectLandmark = useCallback(
     (lm: JooChiatLandmark) => {
       setIsPlayingWalk(false);
-      if (!isInsideJooChiatBbox(origin.lat, origin.lng)) {
+      const isChinatown = lm.district === 'chinatown' || isInsideChinatownBbox(lm.lat, lm.lng);
+      if (isChinatown) {
+        if (!isInsideChinatownBbox(origin.lat, origin.lng)) {
+          setOrigin({ lat: 1.2818, lng: 103.8442 });
+          setCityName('Chinatown, SG');
+          setUtcOffsetMinutes(480);
+        }
+      } else if (!isInsideJooChiatBbox(origin.lat, origin.lng)) {
         setOrigin({ lat: 1.3082, lng: 103.9032 });
         setCityName('Joo Chiat, SG');
         setUtcOffsetMinutes(480);
@@ -428,6 +460,7 @@ export function App() {
     setWalkerLng(res.lng);
     setCameraHeadingDeg(firstStop.headingDeg);
     setCameraPitchDeg(firstStop.pitchDeg);
+    void refreshStopStreet(firstStop.id, firstStop.lat, firstStop.lng, firstStop.headingDeg);
     if (isMobile) {
       setLeftOpen(false);
       setRightOpen(false);
@@ -457,9 +490,10 @@ export function App() {
       setStops((old) => [...old, newStop]);
       setActiveStopIndex(stops.length);
       setDropMode(false);
+      void refreshStopStreet(newStop.id, newStop.lat, newStop.lng, newStop.headingDeg);
       showToast(`Added Stop ${stops.length + 1}`);
     },
-    [stops, cameraHeadingDeg, cameraPitchDeg, cameraSettings.focalLengthMm, showToast],
+    [stops, cameraHeadingDeg, cameraPitchDeg, cameraSettings.focalLengthMm, showToast, refreshStopStreet],
   );
 
   const handleExportGpx = () => {
@@ -517,6 +551,11 @@ export function App() {
       setWalkerLng(parsed.stops[0].lng);
       setCameraHeadingDeg(parsed.stops[0].headingDeg);
       setCameraPitchDeg(parsed.stops[0].pitchDeg);
+      for (const s of parsed.stops) {
+        if (typeof s.streetBearingDeg !== 'number') {
+          void refreshStopStreet(s.id, s.lat, s.lng, s.headingDeg);
+        }
+      }
       showToast(`Imported ${parsed.name}`);
     } catch {
       showToast('Failed to read JSON file');
@@ -580,7 +619,7 @@ export function App() {
         dataSource={dataSource}
         hasGoogleKey={Boolean(googleApiKey.trim())}
         presets={PHOTOWALK_PRESETS}
-        landmarks={JOO_CHIAT_LANDMARKS}
+        landmarks={SINGAPORE_LANDMARKS}
         activePresetId={activePresetId}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
@@ -764,7 +803,7 @@ export function App() {
             telemetry={telemetry}
             stops={stops}
             legs={effectiveLegs}
-            landmarks={JOO_CHIAT_LANDMARKS}
+            landmarks={SINGAPORE_LANDMARKS}
             activeStopIndex={activeStopIndex}
             dropMode={dropMode}
             onToggleDropMode={() => setDropMode((v) => !v)}
@@ -772,7 +811,11 @@ export function App() {
             onSelectStop={handleSelectStop}
             onSelectLandmark={handleSelectLandmark}
             onMoveStop={(idx, lat, lng) => {
+              const target = stops[idx];
               setStops((old) => old.map((s, i) => (i === idx ? { ...s, lat, lng } : s)));
+              if (target) {
+                refreshStopStreet(target.id, lat, lng, target.headingDeg);
+              }
               if (idx === activeStopIndex) {
                 setWalkerLat(lat);
                 setWalkerLng(lng);
@@ -831,6 +874,8 @@ export function App() {
         timeline={timeline}
         activeStopIndex={activeStopIndex}
         isRouting={effectiveIsRouting}
+        canyonSettings={canyonSettings}
+        solarNoonMinutes={telemetry.sunTimes.solarNoon}
         onClose={() => setLeftOpen(false)}
         onChangeDate={setDateStr}
         onChangeStartMinutes={(m) => {
@@ -845,6 +890,8 @@ export function App() {
           setStops((old) => old.map((s, i) => (i === idx ? { ...s, ...patch } : s)))
         }
         onSaveFramingToStop={(idx) => {
+          const target = stops[idx];
+          const nextHeading = Math.round(cameraHeadingDeg);
           setStops((old) =>
             old.map((s, i) =>
               i === idx
@@ -852,13 +899,16 @@ export function App() {
                     ...s,
                     lat: walkerLat,
                     lng: walkerLng,
-                    headingDeg: Math.round(cameraHeadingDeg),
+                    headingDeg: nextHeading,
                     pitchDeg: Math.round(cameraPitchDeg),
                     focalLengthMm: cameraSettings.focalLengthMm,
                   }
                 : s,
             ),
           );
+          if (target) {
+            refreshStopStreet(target.id, walkerLat, walkerLng, nextHeading);
+          }
           showToast(`Saved camera framing to Stop ${idx + 1}`);
         }}
         onMoveStopOrder={(idx, dir) => {
@@ -889,6 +939,7 @@ export function App() {
         atmosphere={atmosphere}
         cameraHeadingDeg={cameraHeadingDeg}
         cameraSettings={cameraSettings}
+        canyonSettings={canyonSettings}
         onClose={() => setRightOpen(false)}
         onChangeAtmosphere={setAtmosphere}
         onJumpToMinutes={(m) => {
@@ -898,6 +949,7 @@ export function App() {
         onUpdateCamera={(patch) =>
           setCameraSettings((old) => ({ ...old, ...patch }))
         }
+        onChangeCanyon={setCanyonSettings}
       />
 
       <TimeWalkDock

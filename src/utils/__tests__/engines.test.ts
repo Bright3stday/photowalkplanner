@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import chinatownData from '../../../public/data/chinatown-district.json';
 import jooChiatData from '../../../public/data/joo-chiat-district.json';
-import { JOO_CHIAT_LANDMARKS, PHOTOWALK_PRESETS } from '../../data/presets.ts';
-import { isInsideJooChiatBbox } from '../../services/jooChiatLoader.ts';
+import { CHINATOWN_LANDMARKS, JOO_CHIAT_LANDMARKS, PHOTOWALK_PRESETS } from '../../data/presets.ts';
+import { isInsideChinatownBbox, isInsideJooChiatBbox } from '../../services/jooChiatLoader.ts';
+import {
+  checkNoteLightMismatch,
+  describeLight,
+  facadeLight,
+  facadeWindows,
+  generateStopLightSummary,
+  nearestStreet,
+  type RoadPolyline,
+} from '../facadeLight.ts';
 import {
   bearingDeg,
   classifyPolygonRings,
@@ -19,10 +29,14 @@ import {
   sampleRouteAtProgress,
 } from '../routeTimeline.ts';
 import {
+  appSunFn,
+  computeShadowRatio,
   getDailyLightGradientCss,
   getSubjectLightingRelation,
   getSunTelemetry,
   getSunVectorEnu,
+  localMidnightToUtcDate,
+  localToUtcDate,
 } from '../solar.ts';
 
 describe('geo projection and MVT rings', () => {
@@ -209,3 +223,136 @@ describe('Joo Chiat focused presets, bundled OSM dataset, and route timeline', (
     expect(parsed!.stops).toHaveLength(preset.stops.length);
   });
 });
+
+describe('Facade light engine & Singapore Chinatown photowalk', () => {
+  it('computes exact Koon Seng Road (bearing 54°) facade windows on 23 Jan 2027 (UTC+8)', () => {
+    const midnight = localMidnightToUtcDate('2027-01-23', 480);
+    const res = facadeWindows(midnight, 1.31009, 103.90227, 54, appSunFn, {
+      canyonWidthM: 12,
+      oppositeHeightM: 9,
+      stepMinutes: 5,
+    });
+
+    const se = res.facades.find((f) => f.facingCardinal === 'SE');
+    const nw = res.facades.find((f) => f.facingCardinal === 'NW');
+    expect(se).toBeDefined();
+    expect(nw).toBeDefined();
+
+    expect(se!.wholeFacade[0].label).toBe('09:45–15:15');
+    expect(se!.upperFloors[0].label).toBe('07:20–09:45');
+    expect(se!.summary).toBe(
+      'SE-facing (NW side): whole facade 09:45–15:15 · upper floors only 07:20–09:45',
+    );
+
+    expect(nw!.wholeFacade[0].label).toBe('15:25–18:30');
+    expect(nw!.upperFloors[0].label).toBe('18:30–19:15');
+    expect(nw!.summary).toBe(
+      'NW-facing (SE side): whole facade 15:25–18:30 · upper floors only 18:30–19:15',
+    );
+  });
+
+  it('places street and ground floors in shade at 18:49 on 23 Jan 2027 along Koon Seng Rd (6° sun)', () => {
+    const instant = localToUtcDate('2027-01-23', 18 * 60 + 49, 480);
+    const light = facadeLight(instant, 1.31009, 103.90227, 54, appSunFn, {
+      canyonWidthM: 12,
+      oppositeHeightM: 9,
+    });
+
+    expect(light.sunAltitudeDeg).toBeCloseTo(6.1, 0);
+    const se = light.facades.find((f) => f.facingCardinal === 'SE')!;
+    const nw = light.facades.find((f) => f.facingCardinal === 'NW')!;
+
+    expect(se.state).toBe('shade');
+    expect(nw.state).toBe('upper');
+    expect(nw.shadowHeightM).toBeGreaterThan(3.5);
+    expect(light.litFacade?.facingCardinal).toBe('NW');
+
+    const ratio = computeShadowRatio(light.sunAltitudeDeg);
+    const summary = generateStopLightSummary(light, ratio);
+    expect(summary).toContain('upper floors lit');
+    expect(summary).toContain('Stand on NW side for sun behind you');
+  });
+
+  it('resolves named streets with nearestStreet() within 35 m and returns null beyond 35 m', () => {
+    const jcNamedRoads: RoadPolyline[] = jooChiatData.roads
+      .filter((r): r is typeof r & { n: string } => typeof r.n === 'string' && r.n.length > 0)
+      .map((r) => ({ name: r.n, coordinates: r.c as [number, number][] }));
+    const koonSeng = nearestStreet(1.31009, 103.90227, jcNamedRoads, 35);
+    expect(koonSeng).not.toBeNull();
+    expect(koonSeng!.name).toBe('Koon Seng Road');
+    expect(koonSeng!.bearingDeg).toBeCloseTo(54.6, 0);
+
+    const ctNamedRoads: RoadPolyline[] = chinatownData.roads
+      .filter((r): r is typeof r & { n: string } => typeof r.n === 'string' && r.n.length > 0)
+      .map((r) => ({ name: r.n, coordinates: r.c as [number, number][] }));
+    const pagoda = nearestStreet(1.28352, 103.84415, ctNamedRoads, 35);
+    expect(pagoda).not.toBeNull();
+    expect(pagoda!.name).toBe('Pagoda Street');
+
+    const farAway = nearestStreet(1.36, 103.99, jcNamedRoads, 35);
+    expect(farAway).toBeNull();
+  });
+
+  it('adapts describeLight() wording to sun altitude and omits long shadows at 44°', () => {
+    for (let hdg = 0; hdg < 360; hdg += 30) {
+      const midSun = describeLight(210, 44, hdg);
+      expect(midSun.description.toLowerCase()).not.toContain('long shadow');
+      expect(midSun.label.toLowerCase()).not.toContain('golden');
+    }
+
+    const goldenCross = describeLight(250, 6, 340);
+    expect(goldenCross.shortLabel).toBe('SIDELIT');
+    expect(goldenCross.description.toLowerCase()).toContain('long shadows');
+  });
+
+  it('flags conflicting stop notes for setting sun, sunrise, golden, and warm', () => {
+    const middayAlt = 55;
+    const morningMins = 7 * 60 + 20;
+    const noonMins = 12 * 60 + 50;
+
+    expect(checkNoteLightMismatch('Shoot setting sun rim light', middayAlt, 12 * 60, noonMins)?.keyword).toBe(
+      'setting sun',
+    );
+    expect(checkNoteLightMismatch('Catch sunrise glow', 8, 18 * 60 + 40, noonMins)?.keyword).toBe(
+      'sunrise',
+    );
+    expect(checkNoteLightMismatch('Wait for golden hour facades', 38, 15 * 60, noonMins)?.keyword).toBe(
+      'golden',
+    );
+    expect(checkNoteLightMismatch('Warm pastel light along shophouses', 42, 14 * 60, noonMins)?.keyword).toBe(
+      'warm',
+    );
+
+    // Aligned arrival times should not trigger false warnings
+    expect(checkNoteLightMismatch('Warm golden hour rim light', 6, 18 * 60 + 48, noonMins)).toBeNull();
+    expect(checkNoteLightMismatch('Morning sunrise shadows', 4, morningMins, noonMins)).toBeNull();
+  });
+
+  it('bundles valid Singapore Chinatown OSM dataset, landmarks, and curated presets', () => {
+    expect(chinatownData.buildings.length).toBeGreaterThan(1000);
+    const namedCtRoads = (chinatownData.roads as Array<{ n?: string }>).filter((r) => Boolean(r.n));
+    expect(namedCtRoads.length).toBeGreaterThan(200);
+
+    for (const lm of CHINATOWN_LANDMARKS) {
+      expect(isInsideChinatownBbox(lm.lat, lm.lng)).toBe(true);
+    }
+
+    const ctGolden = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-heritage-golden');
+    const ctMorning = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-morning-craft');
+    expect(ctGolden).toBeDefined();
+    expect(ctMorning).toBeDefined();
+    expect(isInsideChinatownBbox(ctGolden!.center.lat, ctGolden!.center.lng)).toBe(true);
+    expect(ctGolden!.stops.every((s) => typeof s.streetBearingDeg === 'number' && s.streetName)).toBe(true);
+
+    const tl = buildWalkTimeline(
+      ctGolden!.stops,
+      [],
+      ctGolden!.defaultStartMinutes,
+      ctGolden!.walkingSpeedKmh,
+      '2027-01-23',
+      ctGolden!.utcOffsetMinutes,
+    );
+    expect(tl.stops).toHaveLength(ctGolden!.stops.length);
+  });
+});
+

@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import {
-  isInsideJooChiatBbox,
+  CHINATOWN_BBOX,
+  getBundledDistrictAt,
   JOO_CHIAT_BBOX,
   JooChiatDistrictManager,
 } from '../services/jooChiatLoader.ts';
@@ -295,8 +296,9 @@ export function Scene3D(props: Scene3DProps) {
     sunLight.castShadow = true;
     const shadowSize = isMobileGpu ? 1024 : 2048;
     sunLight.shadow.mapSize.set(shadowSize, shadowSize);
-    sunLight.shadow.bias = -0.0003;
-    sunLight.shadow.normalBias = 0.03;
+    sunLight.shadow.bias = -0.00025;
+    sunLight.shadow.normalBias = 0.04;
+    sunLight.shadow.radius = 1.5;
     scene.add(sunLight);
     scene.add(sunLight.target);
 
@@ -678,19 +680,21 @@ export function Scene3D(props: Scene3DProps) {
       // Calibrated Shadow Frustum around active focus point
       const focusX = isAerial ? controls.target.x : walkerEnu.x;
       const focusZ = isAerial ? controls.target.z : walkerEnu.z;
-      const frustumHalf = isAerial ? 420 : 125;
+      const frustumHalf = isAerial ? 420 : 105;
       const sCam = sunLight.shadow.camera;
-      if (sCam.right !== frustumHalf) {
+      const targetNear = isAerial ? 20 : 120;
+      const targetFar = isAerial ? 1400 : 920;
+      if (sCam.right !== frustumHalf || sCam.near !== targetNear || sCam.far !== targetFar) {
         sCam.left = -frustumHalf;
         sCam.right = frustumHalf;
         sCam.top = frustumHalf;
         sCam.bottom = -frustumHalf;
-        sCam.near = 10;
-        sCam.far = 1400;
+        sCam.near = targetNear;
+        sCam.far = targetFar;
         sCam.updateProjectionMatrix();
       }
 
-      const snapStep = isAerial ? 16 : 8;
+      const snapStep = isAerial ? 16 : 4;
       const shadowFocusX = Math.round(focusX / snapStep) * snapStep;
       const shadowFocusZ = Math.round(focusZ / snapStep) * snapStep;
 
@@ -699,7 +703,7 @@ export function Scene3D(props: Scene3DProps) {
       sunLight.castShadow = appear.intensity > 0.05;
       sunLight.position.set(
         shadowFocusX + sunDir.x * 520,
-        Math.max(18, sunDir.y * 520),
+        Math.max(4, sunDir.y * 520),
         shadowFocusZ + sunDir.z * 520,
       );
       sunLight.target.position.set(shadowFocusX, 0, shadowFocusZ);
@@ -711,9 +715,20 @@ export function Scene3D(props: Scene3DProps) {
         renderer.shadowMap.needsUpdate = true;
       }
 
+      scene.environmentIntensity =
+        alt < -0.5
+          ? 0.14
+          : p.atmosphere === 'overcast'
+            ? 0.42
+            : p.atmosphere === 'cloudy'
+              ? 0.34
+              : alt <= 12
+                ? 0.16
+                : 0.26;
+
       hemiLight.intensity = appear.ambientIntensity;
-      hemiLight.color.set(alt < 0 ? '#324d78' : alt < 8 ? '#c7a189' : '#9cc0e6');
-      hemiLight.groundColor.set(alt < 0 ? '#1b202b' : '#4a4742');
+      hemiLight.color.set(alt < 0 ? '#2b4368' : alt < 10 ? '#6e8bb5' : '#8db4de');
+      hemiLight.groundColor.set(alt < 0 ? '#141923' : alt < 10 ? '#1e222a' : '#3a3b3e');
 
       // Moonlight fill when sun is down & moon is up
       const moonDir = getSunVectorEnu(p.telemetry.moon.azimuthDeg, p.telemetry.moon.altitudeDeg);
@@ -864,18 +879,26 @@ export function Scene3D(props: Scene3DProps) {
     };
   }, []);
 
-  // Stream Joo Chiat Bundled Heritage District + Outer OSM Horizon or Google 3D Tiles
+  // Stream Bundled Heritage District (Joo Chiat / Chinatown) + Outer OSM Horizon or Google 3D Tiles
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
 
     const useGoogle3d = props.dataSource === 'google3d' && Boolean(props.googleApiKey.trim());
-    const inJooChiat = isInsideJooChiatBbox(props.originLat, props.originLng);
+    const bundledDistrict = getBundledDistrictAt(props.originLat, props.originLng);
+    const inBundledDistrict = bundledDistrict !== null;
+    const bundledBbox =
+      bundledDistrict === 'chinatown'
+        ? CHINATOWN_BBOX
+        : bundledDistrict === 'joo-chiat'
+          ? JOO_CHIAT_BBOX
+          : undefined;
     const compactHorizon =
-      (window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 920) && inJooChiat;
+      (window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 920) &&
+      inBundledDistrict;
 
     engine.osmTiles.root.visible = !useGoogle3d;
-    engine.jooChiatMgr.root.visible = !useGoogle3d && inJooChiat;
+    engine.jooChiatMgr.root.visible = !useGoogle3d && inBundledDistrict;
     engine.googleTiles.root.visible = useGoogle3d;
 
     if (useGoogle3d) {
@@ -887,9 +910,9 @@ export function Scene3D(props: Scene3DProps) {
         engine.renderer,
       );
     } else {
-      if (inJooChiat) {
+      if (bundledDistrict) {
         engine.jooChiatMgr
-          .ensureLoaded(props.originLat, props.originLng)
+          .ensureLoaded(props.originLat, props.originLng, bundledDistrict)
           .then(() => engine.requestRender(true))
           .catch(() => undefined);
       } else {
@@ -904,7 +927,7 @@ export function Scene3D(props: Scene3DProps) {
           propsRef.current.onTileStatus(status);
           engine.requestRender(true);
         },
-        inJooChiat ? JOO_CHIAT_BBOX : undefined,
+        bundledBbox,
         compactHorizon,
       );
     }
@@ -945,9 +968,9 @@ export function Scene3D(props: Scene3DProps) {
     if (props.viewMode === 'aerial' && engine.lastAerialTargetKey !== key) {
       engine.lastAerialTargetKey = key;
       const enu = latLngToEnu(props.walkerLat, props.walkerLng, props.originLat, props.originLng);
-      const inJooChiat = isInsideJooChiatBbox(props.originLat, props.originLng);
-      engine.controls.target.set(enu.x, inJooChiat ? 8 : 12, enu.z);
-      if (inJooChiat) {
+      const inBundled = getBundledDistrictAt(props.originLat, props.originLng) !== null;
+      engine.controls.target.set(enu.x, inBundled ? 8 : 12, enu.z);
+      if (inBundled) {
         engine.camera.position.set(enu.x + 105, 105, enu.z + 135);
       } else {
         engine.camera.position.set(enu.x + 175, 195, enu.z + 220);
