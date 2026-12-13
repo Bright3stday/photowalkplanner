@@ -106,8 +106,10 @@ export function GoogleApiModal({
             <span className="section-label">Optional Google Maps Platform API Key</span>
           </div>
           <p style={{ margin: '0 0 8px', fontSize: 11.5, color: '#9ca0a8' }}>
-            Stored only in your browser&apos;s localStorage. Enable <strong>Maps JavaScript API</strong> and{' '}
-            <strong>Map Tiles API</strong> on your Google Cloud key to unlock Google 3D &amp; Street View.
+            Stored only in your browser&apos;s localStorage. Enable <strong>Maps JavaScript API</strong>{' '}
+            (for embedded 360° Street View &amp; floating previews) and optionally{' '}
+            <strong>Street View Static API</strong> (for snapshot images). <strong>Map Tiles API</strong>{' '}
+            is only needed for Google 3D Tiles.
           </p>
 
           <div style={{ display: 'flex', gap: 6 }}>

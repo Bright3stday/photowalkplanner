@@ -359,14 +359,14 @@
     right: 8px;
     min-height: 0;
     flex-wrap: wrap;
-    padding: 6px 8px;
-    gap: 6px;
+    padding: 5px 6px;
+    gap: 4px;
     border-radius: 12px;
   }
 
   .topbar-brand {
     order: 1;
-    gap: 5px;
+    gap: 4px;
   }
 
   .topbar-title {
@@ -376,7 +376,7 @@
   .topbar-actions {
     order: 2;
     margin-left: auto;
-    gap: 4px;
+    gap: 2px;
   }
 
   .segmented-control {

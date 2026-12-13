@@ -7,6 +7,10 @@ import { Map2DPanel } from './components/Map2DPanel.tsx';
 import { MobileWalkControls } from './components/MobileWalkControls.tsx';
 import { RouteSidebar } from './components/RouteSidebar.tsx';
 import { Scene3D } from './components/Scene3D.tsx';
+import {
+  StreetViewFloatingWindow,
+  type StreetViewPreviewTarget,
+} from './components/StreetViewFloatingWindow.tsx';
 import { TelemetryPanel } from './components/TelemetryPanel.tsx';
 import { TimeWalkDock } from './components/TimeWalkDock.tsx';
 import { TopBar } from './components/TopBar.tsx';
@@ -39,7 +43,8 @@ import type {
   TileLoadStatus,
   ViewMode,
 } from './types/photowalk.ts';
-import { bearingDeg, DEG2RAD, enuToLatLng, latLngToEnu } from './utils/geo.ts';
+import { bearingDeg, DEG2RAD, enuToLatLng, haversineMeters, latLngToEnu } from './utils/geo.ts';
+import { computeOpticalFov } from './utils/optics.ts';
 import {
   buildWalkTimeline,
   exportWalkToGpx,
@@ -107,6 +112,10 @@ export function App() {
   const [dataSource, setDataSource] = useState<DataSourceMode>('osm3d');
   const [googleApiKey, setGoogleApiKey] = useState(() => getStoredGoogleApiKey());
   const [layerModalOpen, setLayerModalOpen] = useState(false);
+  const [streetViewOpen, setStreetViewOpen] = useState(false);
+  const [streetViewPinnedStopId, setStreetViewPinnedStopId] = useState<string | null>(null);
+  const [streetViewFollow, setStreetViewFollow] = useState(true);
+  const [pausedSvTarget, setPausedSvTarget] = useState<StreetViewPreviewTarget | null>(null);
 
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
@@ -393,6 +402,8 @@ export function App() {
     (preset: PhotowalkPreset, keepDrawersOpen = false) => {
       setIsPlayingWalk(false);
       setIsPlayingSolar(false);
+      setStreetViewPinnedStopId(null);
+      setPausedSvTarget(null);
       setActivePresetId(preset.id);
       setWalkName(preset.name);
       setCityName(preset.city);
@@ -419,6 +430,76 @@ export function App() {
     },
     [isMobile, showToast],
   );
+
+  const liveCameraSvTarget: StreetViewPreviewTarget = useMemo(() => {
+    const fov = computeOpticalFov(
+      cameraSettings.sensor,
+      cameraSettings.focalLengthMm,
+      cameraSettings.aspectRatio,
+    );
+    const nearbyIdx = stops.findIndex(
+      (s) => haversineMeters(walkerLat, walkerLng, s.lat, s.lng) <= 18,
+    );
+    const nearbyStop = nearbyIdx >= 0 ? stops[nearbyIdx] : null;
+    return {
+      label: nearbyStop ? `Stop ${nearbyIdx + 1} · ${nearbyStop.name}` : 'Live 3D Camera',
+      subtitle: nearbyStop?.streetName ?? cityName,
+      lat: walkerLat,
+      lng: walkerLng,
+      headingDeg: cameraHeadingDeg,
+      pitchDeg: cameraPitchDeg,
+      fovDeg: fov.hFovDeg,
+      isPinned: false,
+    };
+  }, [
+    stops,
+    walkerLat,
+    walkerLng,
+    cameraHeadingDeg,
+    cameraPitchDeg,
+    cameraSettings.sensor,
+    cameraSettings.focalLengthMm,
+    cameraSettings.aspectRatio,
+    cityName,
+  ]);
+
+  const streetViewTarget: StreetViewPreviewTarget = useMemo(() => {
+    if (streetViewPinnedStopId) {
+      const idx = stops.findIndex((s) => s.id === streetViewPinnedStopId);
+      const pinned = idx >= 0 ? stops[idx] : null;
+      if (pinned) {
+        const fov = computeOpticalFov(
+          cameraSettings.sensor,
+          pinned.focalLengthMm ?? cameraSettings.focalLengthMm,
+          cameraSettings.aspectRatio,
+        );
+        return {
+          label: `Stop ${idx + 1} · ${pinned.name}`,
+          subtitle: pinned.streetName ?? cityName,
+          lat: pinned.lat,
+          lng: pinned.lng,
+          headingDeg: pinned.headingDeg,
+          pitchDeg: pinned.pitchDeg,
+          fovDeg: fov.hFovDeg,
+          isPinned: true,
+        };
+      }
+    }
+    if (!streetViewFollow && pausedSvTarget) {
+      return pausedSvTarget;
+    }
+    return liveCameraSvTarget;
+  }, [
+    streetViewPinnedStopId,
+    stops,
+    cameraSettings.sensor,
+    cameraSettings.focalLengthMm,
+    cameraSettings.aspectRatio,
+    cityName,
+    streetViewFollow,
+    pausedSvTarget,
+    liveCameraSvTarget,
+  ]);
 
   const handleSelectDistrict = useCallback(
     (district: PhotowalkDistrictId, keepDrawersOpen = false) => {
@@ -664,8 +745,19 @@ export function App() {
         activePresetId={activePresetId}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
+        streetViewOpen={streetViewOpen}
         onToggleLeft={handleToggleLeft}
         onToggleRight={handleToggleRight}
+        onToggleStreetView={() => {
+          if (!streetViewOpen) {
+            setStreetViewPinnedStopId(null);
+            setStreetViewFollow(true);
+            setPausedSvTarget(null);
+            setStreetViewOpen(true);
+          } else {
+            setStreetViewOpen(false);
+          }
+        }}
         onSelectDistrict={handleSelectDistrict}
         onSelectViewMode={(mode) => {
           setViewMode(mode);
@@ -959,6 +1051,15 @@ export function App() {
           }
           showToast(`Saved camera framing to Stop ${idx + 1}`);
         }}
+        onPreviewStopStreetView={(idx) => {
+          const targetStop = stops[idx];
+          if (!targetStop) return;
+          setStreetViewPinnedStopId(targetStop.id);
+          setStreetViewFollow(false);
+          setPausedSvTarget(null);
+          setStreetViewOpen(true);
+          if (isMobile) setLeftOpen(false);
+        }}
         onMoveStopOrder={(idx, dir) => {
           const target = idx + dir;
           if (target < 0 || target >= stops.length) return;
@@ -1032,6 +1133,34 @@ export function App() {
           setIsPlayingSolar((v) => !v);
         }}
         onSelectStop={handleSelectStop}
+      />
+
+      <StreetViewFloatingWindow
+        open={streetViewOpen}
+        apiKey={googleApiKey}
+        isMobile={isMobile}
+        rightOpen={rightOpen}
+        target={streetViewTarget}
+        followCamera={streetViewFollow}
+        onToggleFollow={() => {
+          if (streetViewPinnedStopId !== null) {
+            setStreetViewPinnedStopId(null);
+            setStreetViewFollow(true);
+            setPausedSvTarget(null);
+          } else if (streetViewFollow) {
+            setPausedSvTarget(liveCameraSvTarget);
+            setStreetViewFollow(false);
+          } else {
+            setPausedSvTarget(null);
+            setStreetViewFollow(true);
+          }
+        }}
+        onClose={() => setStreetViewOpen(false)}
+        onOpenApiSettings={() => setLayerModalOpen(true)}
+        onSyncPovTo3D={(h, p) => {
+          setCameraHeadingDeg(h);
+          setCameraPitchDeg(p);
+        }}
       />
 
       <GoogleApiModal

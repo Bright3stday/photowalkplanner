@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Crosshair,
   Download,
+  Eye,
   FileJson,
   Plus,
   Route,
@@ -64,6 +65,7 @@ interface RouteSidebarProps {
   onSelectStop: (index: number) => void;
   onUpdateStop: (index: number, patch: Partial<RouteStop>) => void;
   onSaveFramingToStop: (index: number) => void;
+  onPreviewStopStreetView: (index: number) => void;
   onMoveStopOrder: (index: number, dir: -1 | 1) => void;
   onDeleteStop: (index: number) => void;
   onAddStopHere: () => void;
@@ -104,6 +106,7 @@ export function RouteSidebar({
   onSelectStop,
   onUpdateStop,
   onSaveFramingToStop,
+  onPreviewStopStreetView,
   onMoveStopOrder,
   onDeleteStop,
   onAddStopHere,
@@ -432,6 +435,15 @@ export function RouteSidebar({
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                  <button
+                    type="button"
+                    className="icon-btn stop-sv-btn"
+                    onClick={() => onPreviewStopStreetView(idx)}
+                    title="Open floating Google Street View for this stop"
+                    aria-label="Preview Google Street View for this stop"
+                  >
+                    <Eye size={12} />
+                  </button>
                   <button
                     type="button"
                     className="icon-btn"

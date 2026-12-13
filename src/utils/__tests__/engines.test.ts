@@ -20,6 +20,11 @@ import {
   haversineMeters,
   latLngToEnu,
 } from '../geo.ts';
+import {
+  buildGoogleMapsPanoUrl,
+  buildStreetViewStaticUrl,
+  fovDegToStreetViewZoom,
+} from '../googleStreetView.ts';
 import { computeOpticalFov } from '../optics.ts';
 import {
   buildWalkTimeline,
@@ -385,5 +390,43 @@ describe('Facade light engine & Singapore Chinatown photowalk', () => {
     }
   });
 });
+
+describe('Google Street View floating preview helpers', () => {
+  it('builds valid zero-key Google Maps pano links and encoded Static API snapshot URLs', () => {
+    const pt = {
+      lat: 1.31009,
+      lng: 103.90227,
+      headingDeg: -306,
+      pitchDeg: 4,
+      fovDeg: 54.4,
+    };
+
+    const panoUrl = buildGoogleMapsPanoUrl(pt);
+    expect(panoUrl).toBe(
+      'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=1.310090,103.902270&heading=54&pitch=4&fov=54',
+    );
+
+    const staticUrl = buildStreetViewStaticUrl({
+      ...pt,
+      apiKey: 'AIzaTestKey123',
+      width: 640,
+      height: 420,
+    });
+    const parsed = new URL(staticUrl);
+    expect(parsed.origin + parsed.pathname).toBe('https://maps.googleapis.com/maps/api/streetview');
+    expect(parsed.searchParams.get('size')).toBe('640x420');
+    expect(parsed.searchParams.get('location')).toBe('1.310090,103.902270');
+    expect(parsed.searchParams.get('heading')).toBe('54');
+    expect(parsed.searchParams.get('pitch')).toBe('4');
+    expect(parsed.searchParams.get('fov')).toBe('54');
+    expect(parsed.searchParams.get('source')).toBe('outdoor');
+    expect(parsed.searchParams.get('return_error_code')).toBe('true');
+    expect(parsed.searchParams.get('key')).toBe('AIzaTestKey123');
+
+    expect(fovDegToStreetViewZoom(90)).toBeCloseTo(1, 3);
+    expect(fovDegToStreetViewZoom(45)).toBeCloseTo(2, 3);
+  });
+});
+
 
 
