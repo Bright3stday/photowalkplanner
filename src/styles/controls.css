@@ -1006,7 +1006,7 @@
   color: var(--accent-gold);
 }
 
-/* 3D Scene Projected Photo Ping Waypoint Markers */
+/* 3D Scene Projected Holographic Screen & Photo Waypoints */
 .scene-photo-pings-layer {
   position: absolute;
   inset: 0;
@@ -1030,23 +1030,36 @@
   }
 }
 
+@keyframes holoSweep {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  45%,
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
 .scene-photo-ping {
   position: absolute;
   left: 0;
   top: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 8px 3px 3px;
   border-radius: 999px;
-  background: rgba(14, 17, 23, 0.88);
-  border: 1px solid rgba(242, 169, 59, 0.65);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  background: rgba(10, 17, 28, 0.9);
+  border: 1px solid rgba(92, 225, 230, 0.58);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 12px rgba(92, 225, 230, 0.16);
   color: #f6f4ef;
   cursor: pointer;
   touch-action: manipulation;
   user-select: none;
+  padding: 3px 8px 3px 3px;
   transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.scene-photo-ping * {
+  pointer-events: none;
 }
 
 .scene-photo-ping::after {
@@ -1059,36 +1072,46 @@
   height: 0;
   border-left: 5px solid transparent;
   border-right: 5px solid transparent;
-  border-top: 6px solid rgba(242, 169, 59, 0.75);
+  border-top: 6px solid rgba(92, 225, 230, 0.78);
+}
+
+.photo-ping-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+}
+
+.photo-holo-card {
+  display: none;
 }
 
 .scene-photo-ping:hover,
 .scene-photo-ping.is-selected {
-  background: rgba(24, 29, 38, 0.96);
+  background: rgba(20, 27, 38, 0.96);
   border-color: #ffd166;
   box-shadow: 0 0 0 2px rgba(242, 169, 59, 0.25), 0 10px 24px rgba(0, 0, 0, 0.55);
 }
 
 .photo-ping-pulse {
   position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(242, 169, 59, 0.85);
-  pointer-events: none;
+  left: -1px;
+  top: -1px;
+  width: 34px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(92, 225, 230, 0.8);
   animation: photoPingPulse 2.4s ease-out infinite;
 }
 
 .photo-ping-thumb {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
+  width: 32px;
+  height: 22px;
+  border-radius: 5px;
   object-fit: cover;
   flex-shrink: 0;
-  border: 1.5px solid rgba(255, 255, 255, 0.78);
-  background: #1b2029;
+  border: 1px solid rgba(92, 225, 230, 0.72);
+  background: #141b26;
 }
 
 .photo-ping-label {
@@ -1105,9 +1128,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
   height: 15px;
-  padding: 0 4px;
+  padding: 0 5px;
   border-radius: 999px;
   background: rgba(242, 169, 59, 0.22);
   color: #f8be5d;
@@ -1117,7 +1139,6 @@
 
 .scene-photo-ping.is-far {
   padding: 2px;
-  gap: 0;
 }
 
 .scene-photo-ping.is-far .photo-ping-label {
@@ -1125,15 +1146,233 @@
 }
 
 .scene-photo-ping.is-far .photo-ping-thumb {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
 }
 
 .scene-photo-ping.is-far .photo-ping-pulse {
-  width: 22px;
-  height: 22px;
-  left: 1px;
-  top: 1px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+/* Full Floating 3D Holographic Screen Preview Mode */
+.scene-photo-ping.is-holo {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.scene-photo-ping.is-holo::after {
+  display: none;
+}
+
+.scene-photo-ping.is-holo .photo-ping-compact {
+  display: none;
+}
+
+.scene-photo-ping.is-holo .photo-holo-card {
+  width: 174px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform 0.16s ease;
+}
+
+.scene-photo-ping.is-holo:hover .photo-holo-card,
+.scene-photo-ping.is-holo.is-selected .photo-holo-card {
+  transform: translateY(-2px);
+}
+
+.photo-holo-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 9px 9px 0 0;
+  overflow: hidden;
+  background: rgba(9, 17, 29, 0.9);
+  border: 1px solid rgba(92, 225, 230, 0.72);
+  border-bottom: none;
+  box-shadow:
+    0 0 22px rgba(92, 225, 230, 0.24),
+    0 10px 26px rgba(0, 0, 0, 0.58),
+    inset 0 0 14px rgba(92, 225, 230, 0.16);
+}
+
+.scene-photo-ping.is-holo:hover .photo-holo-screen,
+.scene-photo-ping.is-holo.is-selected .photo-holo-screen {
+  border-color: #ffd166;
+  box-shadow:
+    0 0 24px rgba(242, 169, 59, 0.34),
+    0 12px 28px rgba(0, 0, 0, 0.65),
+    inset 0 0 14px rgba(255, 209, 102, 0.18);
+}
+
+.photo-holo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: saturate(1.06) contrast(1.03);
+}
+
+.photo-holo-scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(110, 236, 255, 0.08) 0px,
+    rgba(110, 236, 255, 0.08) 1px,
+    transparent 1px,
+    transparent 4px
+  );
+}
+
+.photo-holo-scanlines::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(130, 240, 255, 0.22) 50%,
+    transparent 100%
+  );
+  animation: holoSweep 4.8s ease-in-out infinite;
+}
+
+.photo-holo-corners {
+  position: absolute;
+  inset: 4px;
+  border-radius: 5px;
+  background:
+    linear-gradient(to right, rgba(92, 225, 230, 0.85) 8px, transparent 8px) 0 0 / 100% 1.5px no-repeat,
+    linear-gradient(to left, rgba(92, 225, 230, 0.85) 8px, transparent 8px) 100% 0 / 100% 1.5px no-repeat,
+    linear-gradient(to right, rgba(242, 169, 59, 0.85) 8px, transparent 8px) 0 100% / 100% 1.5px no-repeat,
+    linear-gradient(to left, rgba(242, 169, 59, 0.85) 8px, transparent 8px) 100% 100% / 100% 1.5px no-repeat;
+}
+
+.photo-holo-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(8, 14, 24, 0.82);
+  border: 1px solid rgba(92, 225, 230, 0.45);
+  color: #a9f4f8;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.photo-holo-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #5ce1e6;
+  box-shadow: 0 0 6px #5ce1e6;
+}
+
+.photo-holo-cta {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(242, 169, 59, 0.94);
+  color: #0b0e14;
+  font-size: 9px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.photo-holo-dots {
+  position: absolute;
+  left: 6px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: rgba(8, 14, 24, 0.72);
+}
+
+.photo-holo-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.photo-holo-dot.is-active {
+  background: #ffd166;
+}
+
+.photo-holo-caption {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 0 0 9px 9px;
+  background: rgba(10, 17, 28, 0.94);
+  border: 1px solid rgba(92, 225, 230, 0.72);
+  border-top: 1px solid rgba(92, 225, 230, 0.28);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+}
+
+.scene-photo-ping.is-holo:hover .photo-holo-caption,
+.scene-photo-ping.is-holo.is-selected .photo-holo-caption {
+  border-color: #ffd166;
+}
+
+.photo-holo-name {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #f7f5f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-holo-count {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #f8be5d;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.photo-holo-beam {
+  position: relative;
+  width: 44px;
+  height: 16px;
+  margin-top: -1px;
+  transform: translateX(var(--beam-offset, 0px));
+  clip-path: polygon(0 0, 100% 0, 58% 100%, 42% 100%);
+  background: linear-gradient(180deg, rgba(92, 225, 230, 0.48), rgba(242, 169, 59, 0.92));
+}
+
+.photo-holo-beam::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 8px;
+  height: 3px;
+  border-radius: 999px;
+  background: #ffd166;
 }
 
 /* Embedded Click-on-Facade Real Photo Viewer */
@@ -1144,7 +1383,8 @@
   background: rgba(8, 10, 14, 0.55);
 }
 
-.facade-photo-card {
+.facade-photo-card,
+.facade-photo-card.hud-panel {
   position: absolute;
   width: 420px;
   z-index: 56;
@@ -1152,7 +1392,9 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--radius-lg);
-  background: rgba(14, 17, 23, 0.96);
+  background: #0e1117;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   transition: width 0.18s ease;
 }
 
@@ -1482,7 +1724,8 @@
 }
 
 @media (max-width: 920px) {
-  .facade-photo-card {
+  .facade-photo-card,
+  .facade-photo-card.hud-panel {
     position: fixed;
     top: 86px;
     left: 10px;
@@ -1491,6 +1734,7 @@
     max-height: calc(100dvh - 102px);
     overflow-y: auto;
     z-index: 60;
+    background: #0e1117;
   }
 
   .facade-photo-header {
@@ -1499,6 +1743,27 @@
 
   .scene-photo-ping {
     padding: 3px 7px 3px 3px;
+  }
+
+  .scene-photo-ping.is-holo {
+    padding: 0;
+  }
+
+  .scene-photo-ping.is-holo .photo-holo-card {
+    width: 146px;
+  }
+
+  .photo-holo-name {
+    font-size: 9.5px;
+  }
+
+  .photo-holo-count {
+    font-size: 8.5px;
+  }
+
+  .photo-holo-cta {
+    font-size: 8.5px;
+    padding: 1px 5px;
   }
 
   .photo-ping-label {

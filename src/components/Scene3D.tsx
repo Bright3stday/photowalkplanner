@@ -877,10 +877,10 @@ export function Scene3D(props: Scene3DProps) {
             camera.updateMatrixWorld();
             camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
             const isNarrow = viewW <= 920;
-            const minX = 36;
-            const maxX = Math.max(40, viewW - 36);
+            const minX = 28;
+            const maxX = Math.max(40, viewW - 28);
             const minY = isNarrow ? 94 : 74;
-            const maxY = Math.max(minY + 40, viewH - (isNarrow ? 166 : 118));
+            const maxY = Math.max(minY + 40, viewH - (isNarrow ? 168 : 122));
 
             const candidates: Array<{
               el: HTMLButtonElement;
@@ -936,24 +936,79 @@ export function Scene3D(props: Scene3DProps) {
               return a.distM - b.distM;
             });
 
-            const accepted: Array<{ sx: number; sy: number }> = [];
-            const farThreshold = isAerial ? 460 : 145;
-            for (const cand of candidates) {
-              const collides = accepted.some(
-                (other) => Math.abs(other.sx - cand.sx) < 62 && Math.abs(other.sy - cand.sy) < 36,
+            const holoHalfW = isNarrow ? 73 : 87;
+            const holoH = isNarrow ? 132 : 154;
+            const pillHalfW = isNarrow ? 64 : 74;
+            const pillH = 34;
+            const holoDistLimit = isAerial ? 380 : 145;
+            const farThreshold = isAerial ? 520 : 185;
+            const maxHolo = isNarrow ? 1 : 2;
+            const holoMinAnchorY = isNarrow ? 218 : 228;
+
+            const acceptedRects: Array<{ l: number; r: number; t: number; b: number }> = [];
+            const overlapsAny = (l: number, r: number, t: number, b: number) =>
+              acceptedRects.some(
+                (o) => !(r + 8 < o.l || l - 8 > o.r || b + 6 < o.t || t - 6 > o.b),
               );
-              if (collides && !cand.isSelected) {
-                cand.el.style.opacity = '0';
-                cand.el.style.pointerEvents = 'none';
-                continue;
+
+            let holoCount = 0;
+            for (const cand of candidates) {
+              const wantsHolo =
+                (cand.isSelected || (holoCount < maxHolo && cand.distM <= holoDistLimit)) &&
+                cand.sy >= holoMinAnchorY;
+
+              let useHolo = wantsHolo;
+              let drawSx = useHolo
+                ? Math.max(holoHalfW + 10, Math.min(viewW - holoHalfW - 10, cand.sx))
+                : Math.max(54, Math.min(viewW - 54, cand.sx));
+
+              if (useHolo) {
+                const hRect = {
+                  l: drawSx - holoHalfW,
+                  r: drawSx + holoHalfW,
+                  t: cand.sy - holoH,
+                  b: cand.sy,
+                };
+                if (!cand.isSelected && overlapsAny(hRect.l, hRect.r, hRect.t, hRect.b)) {
+                  useHolo = false;
+                  drawSx = Math.max(54, Math.min(viewW - 54, cand.sx));
+                } else {
+                  acceptedRects.push(hRect);
+                  holoCount += 1;
+                }
               }
-              accepted.push({ sx: cand.sx, sy: cand.sy });
-              cand.el.classList.toggle('is-far', cand.distM > farThreshold && !cand.isSelected);
-              cand.el.style.transform = `translate3d(${cand.sx.toFixed(1)}px, ${cand.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+
+              if (!useHolo) {
+                const isFar = cand.distM > farThreshold && !cand.isSelected;
+                const hw = isFar ? 14 : pillHalfW;
+                const hh = isFar ? 26 : pillH;
+                const pRect = { l: drawSx - hw, r: drawSx + hw, t: cand.sy - hh, b: cand.sy };
+                if (!cand.isSelected && overlapsAny(pRect.l, pRect.r, pRect.t, pRect.b)) {
+                  cand.el.style.opacity = '0';
+                  cand.el.style.pointerEvents = 'none';
+                  continue;
+                }
+                acceptedRects.push(pRect);
+              }
+
+              if (useHolo) {
+                cand.el.classList.add('is-holo');
+                cand.el.classList.remove('is-far');
+                cand.el.style.setProperty(
+                  '--beam-offset',
+                  `${Math.max(-44, Math.min(44, cand.sx - drawSx)).toFixed(1)}px`,
+                );
+              } else {
+                cand.el.classList.remove('is-holo');
+                cand.el.classList.toggle('is-far', cand.distM > farThreshold && !cand.isSelected);
+                cand.el.style.removeProperty('--beam-offset');
+              }
+
+              cand.el.style.transform = `translate3d(${drawSx.toFixed(1)}px, ${cand.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
               cand.el.style.opacity = '1';
               cand.el.style.pointerEvents = 'auto';
               cand.el.style.zIndex = String(
-                cand.isSelected ? 220 : 200 - Math.min(180, Math.round(cand.distM / 3)),
+                cand.isSelected ? 225 : useHolo ? 210 - holoCount : 195 - Math.min(180, Math.round(cand.distM / 3)),
               );
             }
           }
@@ -1156,30 +1211,54 @@ export function Scene3D(props: Scene3DProps) {
     for (const spot of props.photoSpots) {
       const enu = latLngToEnu(spot.pinLat, spot.pinLng, props.originLat, props.originLng);
       const isSelected = props.activePhotoSpotId === spot.landmarkId;
-      const color = isSelected ? '#ffd166' : '#f2a93b';
+      const accentColor = isSelected ? '#ffd166' : '#5ce1e6';
 
-      const stemH = Math.max(1.5, spot.pinHeightM - 0.5);
-      const stemGeom = new THREE.CylinderGeometry(0.08, 0.08, stemH, 6);
+      const stemH = Math.max(1.8, spot.pinHeightM - 0.5);
+      const stemGeom = new THREE.CylinderGeometry(0.06, 0.12, stemH, 8);
       const stemMat = new THREE.MeshBasicMaterial({
-        color,
+        color: accentColor,
         transparent: true,
-        opacity: isSelected ? 0.88 : 0.45,
+        opacity: isSelected ? 0.9 : 0.48,
       });
       const stem = new THREE.Mesh(stemGeom, stemMat);
       stem.position.set(enu.x, stemH * 0.5, enu.z);
 
-      const ringGeom = new THREE.RingGeometry(0.65, 1.05, 18);
-      ringGeom.rotateX(-Math.PI / 2);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color,
+      const coneH = Math.min(4.2, stemH * 0.65);
+      const coneGeom = new THREE.ConeGeometry(1.4, coneH, 16, 1, true);
+      coneGeom.rotateX(Math.PI);
+      const coneMat = new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: isSelected ? 0.24 : 0.13,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const cone = new THREE.Mesh(coneGeom, coneMat);
+      cone.position.set(enu.x, Math.max(1.2, stemH - coneH * 0.5), enu.z);
+
+      const innerRingGeom = new THREE.RingGeometry(0.55, 0.85, 18);
+      innerRingGeom.rotateX(-Math.PI / 2);
+      const innerRingMat = new THREE.MeshBasicMaterial({
+        color: '#f2a93b',
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: isSelected ? 0.92 : 0.55,
+        opacity: isSelected ? 0.95 : 0.65,
       });
-      const ring = new THREE.Mesh(ringGeom, ringMat);
-      ring.position.set(enu.x, 0.31, enu.z);
+      const innerRing = new THREE.Mesh(innerRingGeom, innerRingMat);
+      innerRing.position.set(enu.x, 0.31, enu.z);
 
-      engine.photoPinsGroup.add(stem, ring);
+      const outerRingGeom = new THREE.RingGeometry(1.15, 1.38, 24);
+      outerRingGeom.rotateX(-Math.PI / 2);
+      const outerRingMat = new THREE.MeshBasicMaterial({
+        color: '#5ce1e6',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: isSelected ? 0.65 : 0.42,
+      });
+      const outerRing = new THREE.Mesh(outerRingGeom, outerRingMat);
+      outerRing.position.set(enu.x, 0.3, enu.z);
+
+      engine.photoPinsGroup.add(stem, cone, innerRing, outerRing);
     }
     engine.requestRender(false);
   }, [props.photoSpots, props.originLat, props.originLng, props.activePhotoSpotId]);
@@ -1352,19 +1431,57 @@ export function Scene3D(props: Scene3DProps) {
                 propsRef.current.onSelectPhotoSpot(spot);
               }}
             >
-              <span className="photo-ping-pulse" aria-hidden="true" />
-              {leadPhoto && (
-                <img
-                  src={leadPhoto.thumbUrl}
-                  alt=""
-                  className="photo-ping-thumb"
-                  loading="lazy"
-                  referrerPolicy="no-referrer"
-                />
-              )}
-              <span className="photo-ping-label">
-                <span>{spot.shortLabel}</span>
-                <span className="photo-ping-count">{spot.photos.length}</span>
+              <span className="photo-holo-card">
+                <span className="photo-holo-screen">
+                  {leadPhoto && (
+                    <img
+                      src={leadPhoto.thumbUrl}
+                      alt=""
+                      className="photo-holo-img"
+                      loading="eager"
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                  <span className="photo-holo-scanlines" aria-hidden="true" />
+                  <span className="photo-holo-corners" aria-hidden="true" />
+                  <span className="photo-holo-badge">
+                    <span className="photo-holo-live-dot" />
+                    <span>REAL VIEW</span>
+                  </span>
+                  {spot.photos.length > 1 && (
+                    <span className="photo-holo-dots" aria-hidden="true">
+                      {spot.photos.slice(0, 4).map((p, dotIdx) => (
+                        <span
+                          key={p.id}
+                          className={`photo-holo-dot ${dotIdx === 0 ? 'is-active' : ''}`}
+                        />
+                      ))}
+                    </span>
+                  )}
+                  <span className="photo-holo-cta">Tap to open ↗</span>
+                </span>
+                <span className="photo-holo-caption">
+                  <span className="photo-holo-name">{spot.shortLabel}</span>
+                  <span className="photo-holo-count">{spot.photos.length} photos ▸</span>
+                </span>
+                <span className="photo-holo-beam" aria-hidden="true" />
+              </span>
+
+              <span className="photo-ping-compact">
+                <span className="photo-ping-pulse" aria-hidden="true" />
+                {leadPhoto && (
+                  <img
+                    src={leadPhoto.thumbUrl}
+                    alt=""
+                    className="photo-ping-thumb"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
+                )}
+                <span className="photo-ping-label">
+                  <span>{spot.shortLabel}</span>
+                  <span className="photo-ping-count">{spot.photos.length} ▸</span>
+                </span>
               </span>
             </button>
           );
