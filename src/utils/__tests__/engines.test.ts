@@ -328,14 +328,16 @@ describe('Facade light engine & Singapore Chinatown photowalk', () => {
     expect(checkNoteLightMismatch('Morning sunrise shadows', 4, morningMins, noonMins)).toBeNull();
   });
 
-  it('bundles valid Singapore Chinatown OSM dataset, 11 key landmarks, and separate selectable presets', () => {
+  it('bundles valid Singapore Chinatown OSM dataset, 10 key landmarks, and separate selectable presets without Keong Saik', () => {
     expect(chinatownData.buildings.length).toBeGreaterThan(1000);
     const namedCtRoads = (chinatownData.roads as Array<{ n?: string }>).filter((r) => Boolean(r.n));
     expect(namedCtRoads.length).toBeGreaterThan(200);
 
-    expect(CHINATOWN_LANDMARKS.length).toBe(11);
+    expect(CHINATOWN_LANDMARKS.length).toBe(10);
     for (const lm of CHINATOWN_LANDMARKS) {
       expect(lm.district).toBe('chinatown');
+      expect(lm.name).not.toContain('Keong Saik');
+      expect(lm.street).not.toContain('Keong Saik');
       expect(isInsideChinatownBbox(lm.lat, lm.lng)).toBe(true);
     }
 
@@ -350,7 +352,7 @@ describe('Facade light engine & Singapore Chinatown photowalk', () => {
 
     const ctGolden = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-heritage-golden')!;
     const ctMorning = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-morning-craft')!;
-    expect(ctGolden.stops).toHaveLength(7);
+    expect(ctGolden.stops).toHaveLength(6);
     expect(ctMorning.stops).toHaveLength(5);
 
     const keyNames = ctGolden.stops.map((s) => s.name);
@@ -360,9 +362,10 @@ describe('Facade light engine & Singapore Chinatown photowalk', () => {
     expect(keyNames[3]).toContain('Sri Mariamman');
     expect(keyNames[4]).toContain('Club Street');
     expect(keyNames[5]).toContain('Buddha Tooth Relic');
-    expect(keyNames[6]).toContain('Keong Saik');
 
     for (const stop of [...ctGolden.stops, ...ctMorning.stops]) {
+      expect(stop.name).not.toContain('Keong Saik');
+      expect(stop.streetName).not.toContain('Keong Saik');
       expect(isInsideChinatownBbox(stop.lat, stop.lng)).toBe(true);
       expect(typeof stop.streetBearingDeg).toBe('number');
       expect(stop.streetName).toBeTruthy();
@@ -376,7 +379,7 @@ describe('Facade light engine & Singapore Chinatown photowalk', () => {
       '2027-01-23',
       ctGolden.utcOffsetMinutes,
     );
-    expect(tl.stops).toHaveLength(7);
+    expect(tl.stops).toHaveLength(6);
     for (let i = 1; i < tl.stops.length; i++) {
       expect(tl.stops[i].arriveMinutes).toBeGreaterThan(tl.stops[i - 1].departMinutes);
     }
