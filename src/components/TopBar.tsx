@@ -2,7 +2,6 @@ import {
   Camera,
   ChevronDown,
   Compass,
-  Eye,
   Glasses,
   Layers,
   Map as MapIcon,
@@ -37,10 +36,8 @@ interface TopBarProps {
   activePresetId: string;
   leftOpen: boolean;
   rightOpen: boolean;
-  streetViewOpen: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
-  onToggleStreetView: () => void;
   onSelectDistrict: (district: PhotowalkDistrictId) => void;
   onSelectViewMode: (mode: ViewMode) => void;
   onSelectPreset: (preset: PhotowalkPreset) => void;
@@ -49,7 +46,7 @@ interface TopBarProps {
   onOpenLayerModal: () => void;
 }
 
-const VIEW_MODES: Array<{ id: ViewMode; label: string; shortLabel: string; icon: typeof Eye }> = [
+const VIEW_MODES: Array<{ id: ViewMode; label: string; shortLabel: string; icon: typeof Camera }> = [
   { id: 'street', label: '3D Street', shortLabel: 'Street', icon: Camera },
   { id: 'aerial', label: '3D Aerial', shortLabel: 'Aerial', icon: Mountain },
   { id: 'split', label: 'Split Map', shortLabel: 'Split', icon: MapIcon },
@@ -69,10 +66,8 @@ export function TopBar({
   activePresetId,
   leftOpen,
   rightOpen,
-  streetViewOpen,
   onToggleLeft,
   onToggleRight,
-  onToggleStreetView,
   onSelectDistrict,
   onSelectViewMode,
   onSelectPreset,
@@ -461,18 +456,6 @@ export function TopBar({
             </div>
           )}
         </div>
-
-        <button
-          id="streetview-pip-btn"
-          type="button"
-          className={`pill-btn ${streetViewOpen ? 'is-active' : ''}`}
-          onClick={onToggleStreetView}
-          title={streetViewOpen ? 'Hide Floating Street View' : 'Show Floating Google Street View'}
-          aria-label="Toggle Floating Google Street View"
-        >
-          <Eye size={13} />
-          <span className="sv-badge-label">Street View</span>
-        </button>
 
         <button
           id="layer-source-btn"

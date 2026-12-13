@@ -34,6 +34,7 @@ export interface CameraSettings {
   eyeHeightM: number;
   viewfinderVisible: boolean;
   showSunArc: boolean;
+  showPhotoPins: boolean;
 }
 
 export interface CanyonSettings {

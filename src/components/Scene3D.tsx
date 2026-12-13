@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import type { LandmarkPhotoSpot } from '../data/landmarkPhotos.ts';
 import {
   CHINATOWN_BBOX,
   getBundledDistrictAt,
@@ -44,11 +45,15 @@ interface Scene3DProps {
   stops: RouteStop[];
   legs: RoutedLeg[];
   activeStopIndex: number;
+  photoSpots: LandmarkPhotoSpot[];
+  activePhotoSpotId: string | null;
   walkInputRef?: MutableRefObject<{ forward: number; right: number }>;
   onLookChange: (headingDeg: number, pitchDeg: number) => void;
   onMoveWalker: (lat: number, lng: number) => void;
   onFocalLengthChange: (focalMm: number) => void;
   onSelectStop: (index: number) => void;
+  onSelectPhotoSpot: (spot: LandmarkPhotoSpot) => void;
+  onClickFacade: (hit: { lat: number; lng: number; facingDeg: number; distanceM: number }) => void;
   onTileStatus: (status: TileLoadStatus) => void;
   onGoogle3dError: (message: string) => void;
 }
@@ -146,6 +151,7 @@ function buildFlatRouteGeometry(
 
 export function Scene3D(props: Scene3DProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const photoPingElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [xrSupported, setXrSupported] = useState(false);
   const [xrActive, setXrActive] = useState(false);
 
@@ -164,6 +170,7 @@ export function Scene3D(props: Scene3DProps) {
     googleTiles: Google3DTilesController;
     sunDome: SunDomeController;
     routeGroup: THREE.Group;
+    photoPinsGroup: THREE.Group;
     groundMesh: THREE.Mesh;
     stopHitTargets: THREE.Object3D[];
     aerialRouteMesh: THREE.Mesh | null;
@@ -323,6 +330,12 @@ export function Scene3D(props: Scene3DProps) {
     routeGroup.name = 'photowalk-3d-route';
     scene.add(routeGroup);
 
+    const photoPinsGroup = new THREE.Group();
+    photoPinsGroup.name = 'photowalk-3d-photo-pins';
+    scene.add(photoPinsGroup);
+
+    let viewW = Math.max(1, host.clientWidth || 800);
+    let viewH = Math.max(1, host.clientHeight || 600);
     let needsRender = true;
     let geometryVersion = 1;
     let lastShadowKey = '';
@@ -344,6 +357,7 @@ export function Scene3D(props: Scene3DProps) {
       googleTiles,
       sunDome,
       routeGroup,
+      photoPinsGroup,
       groundMesh,
       stopHitTargets: [],
       aerialRouteMesh: null,
@@ -495,6 +509,46 @@ export function Scene3D(props: Scene3DProps) {
           }
         }
 
+        const pNow = propsRef.current;
+        if (pNow.dataSource === 'osm3d') {
+          const facadeMeshes: THREE.Object3D[] = [];
+          if (engineRef.current.jooChiatMgr.root.visible) {
+            engineRef.current.jooChiatMgr.root.traverse((o) => {
+              if ((o as THREE.Mesh).isMesh && o.userData?.isFacadeWall) {
+                facadeMeshes.push(o);
+              }
+            });
+          }
+          if (engineRef.current.osmTiles.root.visible) {
+            engineRef.current.osmTiles.root.traverse((o) => {
+              if ((o as THREE.Mesh).isMesh && o.userData?.isFacadeWall) {
+                facadeMeshes.push(o);
+              }
+            });
+          }
+          const wallHits = raycaster.intersectObjects(facadeMeshes, false);
+          const wallHit = wallHits.find((h) => {
+            if (h.distance > 150 || h.point.y < 0.8 || !h.face) return false;
+            const worldNorm = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+            return Math.abs(worldNorm.y) < 0.55;
+          });
+          if (wallHit && wallHit.face) {
+            const worldNorm = wallHit.face.normal.clone().transformDirection(wallHit.object.matrixWorld);
+            const ll = enuToLatLng(wallHit.point.x, wallHit.point.z, pNow.originLat, pNow.originLng);
+            const facingDeg = normalizeHeadingDeg(
+              Math.atan2(worldNorm.x, -worldNorm.z) * (180 / Math.PI),
+            );
+            pNow.onClickFacade({
+              lat: ll.lat,
+              lng: ll.lng,
+              facingDeg,
+              distanceM: wallHit.distance,
+            });
+            singlePointerId = null;
+            return;
+          }
+        }
+
         if (e.pointerType === 'touch') {
           const nowMs = performance.now();
           if (
@@ -553,6 +607,8 @@ export function Scene3D(props: Scene3DProps) {
     const handleResize = () => {
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
+      viewW = w;
+      viewH = h;
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -565,6 +621,9 @@ export function Scene3D(props: Scene3DProps) {
     let prevTime = performance.now();
     const rightVec = new THREE.Vector3();
     const lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const projVec = new THREE.Vector3();
+    const camFwd = new THREE.Vector3();
+    const relVec = new THREE.Vector3();
 
     renderer.setAnimationLoop((now) => {
       const dt = Math.min(0.1, (now - prevTime) / 1000);
@@ -804,6 +863,101 @@ export function Scene3D(props: Scene3DProps) {
           beacon.group.visible =
             isAerial || Math.hypot(beacon.x - walkerEnu.x, beacon.z - walkerEnu.z) >= 4.0;
         }
+
+        const showPins = p.cameraSettings.showPhotoPins && !isVr;
+        engineRef.current.photoPinsGroup.visible = showPins;
+
+        if (photoPingElsRef.current.size > 0) {
+          if (!showPins) {
+            for (const el of photoPingElsRef.current.values()) {
+              el.style.opacity = '0';
+              el.style.pointerEvents = 'none';
+            }
+          } else {
+            camera.updateMatrixWorld();
+            camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+            const isNarrow = viewW <= 920;
+            const minX = 36;
+            const maxX = Math.max(40, viewW - 36);
+            const minY = isNarrow ? 94 : 74;
+            const maxY = Math.max(minY + 40, viewH - (isNarrow ? 166 : 118));
+
+            const candidates: Array<{
+              el: HTMLButtonElement;
+              sx: number;
+              sy: number;
+              distM: number;
+              isSelected: boolean;
+            }> = [];
+
+            for (const spot of p.photoSpots) {
+              const el = photoPingElsRef.current.get(spot.landmarkId);
+              if (!el) continue;
+              const enu = latLngToEnu(spot.pinLat, spot.pinLng, p.originLat, p.originLng);
+              const distM = Math.hypot(enu.x - camera.position.x, enu.z - camera.position.z);
+              const maxDist = isAerial ? 1200 : 340;
+              const minDist = isAerial ? 0 : 2.5;
+              if (distM < minDist || distM > maxDist) {
+                el.style.opacity = '0';
+                el.style.pointerEvents = 'none';
+                continue;
+              }
+              const worldY = isAerial ? spot.pinHeightM + 8 : spot.pinHeightM;
+              relVec.set(enu.x - camera.position.x, worldY - camera.position.y, enu.z - camera.position.z);
+              if (relVec.dot(camFwd) <= 1.5) {
+                el.style.opacity = '0';
+                el.style.pointerEvents = 'none';
+                continue;
+              }
+              projVec.set(enu.x, worldY, enu.z).project(camera);
+              if (projVec.z < -1 || projVec.z > 1) {
+                el.style.opacity = '0';
+                el.style.pointerEvents = 'none';
+                continue;
+              }
+              const sx = (projVec.x * 0.5 + 0.5) * viewW;
+              const sy = (-projVec.y * 0.5 + 0.5) * viewH;
+              if (sx < minX || sx > maxX || sy < minY || sy > maxY) {
+                el.style.opacity = '0';
+                el.style.pointerEvents = 'none';
+                continue;
+              }
+              candidates.push({
+                el,
+                sx,
+                sy,
+                distM,
+                isSelected: p.activePhotoSpotId === spot.landmarkId,
+              });
+            }
+
+            candidates.sort((a, b) => {
+              if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+              return a.distM - b.distM;
+            });
+
+            const accepted: Array<{ sx: number; sy: number }> = [];
+            const farThreshold = isAerial ? 460 : 145;
+            for (const cand of candidates) {
+              const collides = accepted.some(
+                (other) => Math.abs(other.sx - cand.sx) < 62 && Math.abs(other.sy - cand.sy) < 36,
+              );
+              if (collides && !cand.isSelected) {
+                cand.el.style.opacity = '0';
+                cand.el.style.pointerEvents = 'none';
+                continue;
+              }
+              accepted.push({ sx: cand.sx, sy: cand.sy });
+              cand.el.classList.toggle('is-far', cand.distM > farThreshold && !cand.isSelected);
+              cand.el.style.transform = `translate3d(${cand.sx.toFixed(1)}px, ${cand.sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+              cand.el.style.opacity = '1';
+              cand.el.style.pointerEvents = 'auto';
+              cand.el.style.zIndex = String(
+                cand.isSelected ? 220 : 200 - Math.min(180, Math.round(cand.distM / 3)),
+              );
+            }
+          }
+        }
       }
 
       // Update Google 3D Tiles if active
@@ -958,6 +1112,8 @@ export function Scene3D(props: Scene3DProps) {
     props.stops,
     props.legs,
     props.activeStopIndex,
+    props.photoSpots,
+    props.activePhotoSpotId,
   ]);
 
   // Smoothly center Aerial Orbit target on active stop/origin when entering Aerial mode or changing city
@@ -979,6 +1135,54 @@ export function Scene3D(props: Scene3DProps) {
       engine.requestRender(false);
     }
   }, [props.viewMode, props.originLat, props.originLng, props.walkerLat, props.walkerLng]);
+
+  // Rebuild 3D Photo Ping Anchor Stems & Ground Rings
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    while (engine.photoPinsGroup.children.length > 0) {
+      const ch = engine.photoPinsGroup.children[0];
+      engine.photoPinsGroup.remove(ch);
+      ch.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.geometry?.dispose();
+          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
+          else o.material?.dispose();
+        }
+      });
+    }
+
+    for (const spot of props.photoSpots) {
+      const enu = latLngToEnu(spot.pinLat, spot.pinLng, props.originLat, props.originLng);
+      const isSelected = props.activePhotoSpotId === spot.landmarkId;
+      const color = isSelected ? '#ffd166' : '#f2a93b';
+
+      const stemH = Math.max(1.5, spot.pinHeightM - 0.5);
+      const stemGeom = new THREE.CylinderGeometry(0.08, 0.08, stemH, 6);
+      const stemMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: isSelected ? 0.88 : 0.45,
+      });
+      const stem = new THREE.Mesh(stemGeom, stemMat);
+      stem.position.set(enu.x, stemH * 0.5, enu.z);
+
+      const ringGeom = new THREE.RingGeometry(0.65, 1.05, 18);
+      ringGeom.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: isSelected ? 0.92 : 0.55,
+      });
+      const ring = new THREE.Mesh(ringGeom, ringMat);
+      ring.position.set(enu.x, 0.31, enu.z);
+
+      engine.photoPinsGroup.add(stem, ring);
+    }
+    engine.requestRender(false);
+  }, [props.photoSpots, props.originLat, props.originLng, props.activePhotoSpotId]);
 
   // Rebuild 3D Route Ribbon & Numbered Stop Beacons
   useEffect(() => {
@@ -1125,6 +1329,48 @@ export function Scene3D(props: Scene3DProps) {
 
   return (
     <div ref={hostRef} className="scene-canvas-host" data-testid="scene-3d-host">
+      <div className="scene-photo-pings-layer" aria-label="3D Facade Photo Waypoints">
+        {props.photoSpots.map((spot) => {
+          const isSelected = props.activePhotoSpotId === spot.landmarkId;
+          const leadPhoto = spot.photos[0];
+          return (
+            <button
+              key={spot.landmarkId}
+              ref={(node) => {
+                if (node) photoPingElsRef.current.set(spot.landmarkId, node);
+                else photoPingElsRef.current.delete(spot.landmarkId);
+              }}
+              type="button"
+              className={`scene-photo-ping ${isSelected ? 'is-selected' : ''}`}
+              data-landmark-id={spot.landmarkId}
+              aria-label={`View real photos of ${spot.name}`}
+              title={`Tap to view real photos of ${spot.name} (${spot.photos.length})`}
+              style={{ opacity: 0, pointerEvents: 'none' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                propsRef.current.onSelectPhotoSpot(spot);
+              }}
+            >
+              <span className="photo-ping-pulse" aria-hidden="true" />
+              {leadPhoto && (
+                <img
+                  src={leadPhoto.thumbUrl}
+                  alt=""
+                  className="photo-ping-thumb"
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              <span className="photo-ping-label">
+                <span>{spot.shortLabel}</span>
+                <span className="photo-ping-count">{spot.photos.length}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {props.viewMode === 'vr' && (
         <>
           <div className="vr-split-divider" aria-hidden="true" />

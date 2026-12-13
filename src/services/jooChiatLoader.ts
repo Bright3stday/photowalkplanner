@@ -592,6 +592,7 @@ export class JooChiatDistrictManager {
           shadowSide: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(shopWallGeom, this.shophouseMat);
+        mesh.userData.isFacadeWall = true;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         this.root.add(mesh);
@@ -628,6 +629,7 @@ export class JooChiatDistrictManager {
           shadowSide: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(modWallGeom, this.modernMat);
+        mesh.userData.isFacadeWall = true;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         this.root.add(mesh);

@@ -1,20 +1,22 @@
 import { PanelLeftOpen, PanelRightOpen } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArSunView } from './components/ArSunView.tsx';
+import { FacadePhotoModal, type FacadePhotoContext } from './components/FacadePhotoModal.tsx';
 import { GoogleApiModal } from './components/GoogleApiModal.tsx';
 import { GoogleStreetViewHud } from './components/GoogleStreetViewHud.tsx';
 import { Map2DPanel } from './components/Map2DPanel.tsx';
 import { MobileWalkControls } from './components/MobileWalkControls.tsx';
 import { RouteSidebar } from './components/RouteSidebar.tsx';
 import { Scene3D } from './components/Scene3D.tsx';
-import {
-  StreetViewFloatingWindow,
-  type StreetViewPreviewTarget,
-} from './components/StreetViewFloatingWindow.tsx';
 import { TelemetryPanel } from './components/TelemetryPanel.tsx';
 import { TimeWalkDock } from './components/TimeWalkDock.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { ViewfinderOverlay } from './components/ViewfinderOverlay.tsx';
+import {
+  findNearestLandmarkPhotoSpot,
+  LANDMARK_PHOTO_SPOTS,
+  type LandmarkPhotoSpot,
+} from './data/landmarkPhotos.ts';
 import {
   CHINATOWN_LANDMARKS,
   JOO_CHIAT_LANDMARKS,
@@ -43,7 +45,13 @@ import type {
   TileLoadStatus,
   ViewMode,
 } from './types/photowalk.ts';
-import { bearingDeg, DEG2RAD, enuToLatLng, haversineMeters, latLngToEnu } from './utils/geo.ts';
+import {
+  bearingDeg,
+  DEG2RAD,
+  enuToLatLng,
+  haversineMeters,
+  latLngToEnu,
+} from './utils/geo.ts';
 import { computeOpticalFov } from './utils/optics.ts';
 import {
   buildWalkTimeline,
@@ -54,7 +62,7 @@ import {
   presetToDefaultDate,
   sampleRouteAtProgress,
 } from './utils/routeTimeline.ts';
-import { getDaySunPath, getSunTelemetry } from './utils/solar.ts';
+import { azimuthToCardinal, getDaySunPath, getSunTelemetry } from './utils/solar.ts';
 
 const DEFAULT_CAMERA: CameraSettings = {
   sensor: 'full-frame',
@@ -64,6 +72,7 @@ const DEFAULT_CAMERA: CameraSettings = {
   eyeHeightM: 1.65,
   viewfinderVisible: true,
   showSunArc: true,
+  showPhotoPins: true,
 };
 
 function downloadTextFile(filename: string, content: string, mime: string) {
@@ -112,10 +121,7 @@ export function App() {
   const [dataSource, setDataSource] = useState<DataSourceMode>('osm3d');
   const [googleApiKey, setGoogleApiKey] = useState(() => getStoredGoogleApiKey());
   const [layerModalOpen, setLayerModalOpen] = useState(false);
-  const [streetViewOpen, setStreetViewOpen] = useState(false);
-  const [streetViewPinnedStopId, setStreetViewPinnedStopId] = useState<string | null>(null);
-  const [streetViewFollow, setStreetViewFollow] = useState(true);
-  const [pausedSvTarget, setPausedSvTarget] = useState<StreetViewPreviewTarget | null>(null);
+  const [activePhotoContext, setActivePhotoContext] = useState<FacadePhotoContext | null>(null);
 
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
@@ -402,8 +408,7 @@ export function App() {
     (preset: PhotowalkPreset, keepDrawersOpen = false) => {
       setIsPlayingWalk(false);
       setIsPlayingSolar(false);
-      setStreetViewPinnedStopId(null);
-      setPausedSvTarget(null);
+      setActivePhotoContext(null);
       setActivePresetId(preset.id);
       setWalkName(preset.name);
       setCityName(preset.city);
@@ -431,75 +436,144 @@ export function App() {
     [isMobile, showToast],
   );
 
-  const liveCameraSvTarget: StreetViewPreviewTarget = useMemo(() => {
-    const fov = computeOpticalFov(
+  const visiblePhotoSpots = useMemo(
+    () =>
+      LANDMARK_PHOTO_SPOTS.filter(
+        (s) => haversineMeters(origin.lat, origin.lng, s.pinLat, s.pinLng) <= 1200,
+      ),
+    [origin.lat, origin.lng],
+  );
+
+  const openSpotPhotos = useCallback(
+    (spot: LandmarkPhotoSpot, facadeFacingDeg?: number) => {
+      const fov = computeOpticalFov(
+        cameraSettings.sensor,
+        spot.focalLengthMm,
+        cameraSettings.aspectRatio,
+      );
+      setActivePhotoContext({
+        id: `spot:${spot.landmarkId}`,
+        title: spot.name,
+        subtitle: spot.street,
+        lat: spot.viewLat,
+        lng: spot.viewLng,
+        headingDeg: spot.headingDeg,
+        pitchDeg: spot.pitchDeg,
+        fovDeg: fov.hFovDeg,
+        facadeFacingDeg,
+        curatedSpot: spot,
+        initialPhotos: spot.photos,
+      });
+      if (isMobile) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      }
+    },
+    [cameraSettings.sensor, cameraSettings.aspectRatio, isMobile],
+  );
+
+  const handleClickFacade = useCallback(
+    (hit: { lat: number; lng: number; facingDeg: number; distanceM: number }) => {
+      const nearest = findNearestLandmarkPhotoSpot(hit.lat, hit.lng, 52);
+      if (nearest) {
+        openSpotPhotos(nearest.spot, hit.facingDeg);
+        return;
+      }
+      const cardinal = azimuthToCardinal(hit.facingDeg);
+      const fov = computeOpticalFov(
+        cameraSettings.sensor,
+        cameraSettings.focalLengthMm,
+        cameraSettings.aspectRatio,
+      );
+      setActivePhotoContext({
+        id: `facade:${hit.lat.toFixed(5)}:${hit.lng.toFixed(5)}`,
+        title: `${cardinal}-Facing Building Facade`,
+        subtitle: `${cityName} · ${Math.round(hit.distanceM)} m from camera`,
+        lat: hit.lat,
+        lng: hit.lng,
+        headingDeg: cameraHeadingDeg,
+        pitchDeg: cameraPitchDeg,
+        fovDeg: fov.hFovDeg,
+        facadeFacingDeg: hit.facingDeg,
+        initialPhotos: [],
+      });
+      if (isMobile) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      }
+    },
+    [
+      openSpotPhotos,
       cameraSettings.sensor,
       cameraSettings.focalLengthMm,
       cameraSettings.aspectRatio,
-    );
-    const nearbyIdx = stops.findIndex(
-      (s) => haversineMeters(walkerLat, walkerLng, s.lat, s.lng) <= 18,
-    );
-    const nearbyStop = nearbyIdx >= 0 ? stops[nearbyIdx] : null;
-    return {
-      label: nearbyStop ? `Stop ${nearbyIdx + 1} · ${nearbyStop.name}` : 'Live 3D Camera',
-      subtitle: nearbyStop?.streetName ?? cityName,
-      lat: walkerLat,
-      lng: walkerLng,
-      headingDeg: cameraHeadingDeg,
-      pitchDeg: cameraPitchDeg,
-      fovDeg: fov.hFovDeg,
-      isPinned: false,
-    };
-  }, [
-    stops,
-    walkerLat,
-    walkerLng,
-    cameraHeadingDeg,
-    cameraPitchDeg,
-    cameraSettings.sensor,
-    cameraSettings.focalLengthMm,
-    cameraSettings.aspectRatio,
-    cityName,
-  ]);
+      cityName,
+      cameraHeadingDeg,
+      cameraPitchDeg,
+      isMobile,
+    ],
+  );
 
-  const streetViewTarget: StreetViewPreviewTarget = useMemo(() => {
-    if (streetViewPinnedStopId) {
-      const idx = stops.findIndex((s) => s.id === streetViewPinnedStopId);
-      const pinned = idx >= 0 ? stops[idx] : null;
-      if (pinned) {
-        const fov = computeOpticalFov(
-          cameraSettings.sensor,
-          pinned.focalLengthMm ?? cameraSettings.focalLengthMm,
-          cameraSettings.aspectRatio,
-        );
-        return {
-          label: `Stop ${idx + 1} · ${pinned.name}`,
-          subtitle: pinned.streetName ?? cityName,
-          lat: pinned.lat,
-          lng: pinned.lng,
-          headingDeg: pinned.headingDeg,
-          pitchDeg: pinned.pitchDeg,
+  const handlePreviewStopPhotos = useCallback(
+    (idx: number) => {
+      const targetStop = stops[idx];
+      if (!targetStop) return;
+      const nearest = findNearestLandmarkPhotoSpot(targetStop.lat, targetStop.lng, 65);
+      const fov = computeOpticalFov(
+        cameraSettings.sensor,
+        targetStop.focalLengthMm ?? cameraSettings.focalLengthMm,
+        cameraSettings.aspectRatio,
+      );
+      if (nearest) {
+        setActivePhotoContext({
+          id: `stop:${targetStop.id}:${nearest.spot.landmarkId}`,
+          title: `Stop ${idx + 1} · ${targetStop.name}`,
+          subtitle: targetStop.streetName ?? nearest.spot.street,
+          lat: targetStop.lat,
+          lng: targetStop.lng,
+          headingDeg: targetStop.headingDeg,
+          pitchDeg: targetStop.pitchDeg,
           fovDeg: fov.hFovDeg,
-          isPinned: true,
-        };
+          curatedSpot: nearest.spot,
+          initialPhotos: nearest.spot.photos,
+        });
+      } else {
+        setActivePhotoContext({
+          id: `stop:${targetStop.id}`,
+          title: `Stop ${idx + 1} · ${targetStop.name}`,
+          subtitle: targetStop.streetName ?? cityName,
+          lat: targetStop.lat,
+          lng: targetStop.lng,
+          headingDeg: targetStop.headingDeg,
+          pitchDeg: targetStop.pitchDeg,
+          fovDeg: fov.hFovDeg,
+          initialPhotos: [],
+        });
       }
-    }
-    if (!streetViewFollow && pausedSvTarget) {
-      return pausedSvTarget;
-    }
-    return liveCameraSvTarget;
-  }, [
-    streetViewPinnedStopId,
-    stops,
-    cameraSettings.sensor,
-    cameraSettings.focalLengthMm,
-    cameraSettings.aspectRatio,
-    cityName,
-    streetViewFollow,
-    pausedSvTarget,
-    liveCameraSvTarget,
-  ]);
+      if (isMobile) setLeftOpen(false);
+    },
+    [
+      stops,
+      cameraSettings.sensor,
+      cameraSettings.focalLengthMm,
+      cameraSettings.aspectRatio,
+      cityName,
+      isMobile,
+    ],
+  );
+
+  const handleJumpToPhotoSpot = useCallback(
+    (spot: LandmarkPhotoSpot) => {
+      setIsPlayingWalk(false);
+      setWalkerLat(spot.viewLat);
+      setWalkerLng(spot.viewLng);
+      setCameraHeadingDeg(spot.headingDeg);
+      setCameraPitchDeg(spot.pitchDeg);
+      setCameraSettings((c) => ({ ...c, focalLengthMm: spot.focalLengthMm }));
+      showToast(`Moved 3D camera to ${spot.name}`);
+    },
+    [showToast],
+  );
 
   const handleSelectDistrict = useCallback(
     (district: PhotowalkDistrictId, keepDrawersOpen = false) => {
@@ -542,6 +616,7 @@ export function App() {
   const handleSelectLocation = (res: GeocodingResult) => {
     setIsPlayingWalk(false);
     setIsPlayingSolar(false);
+    setActivePhotoContext(null);
     setActivePresetId('custom');
     setWalkName(`${res.shortName} Scout Walk`);
     setCityName(res.shortName);
@@ -745,19 +820,8 @@ export function App() {
         activePresetId={activePresetId}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
-        streetViewOpen={streetViewOpen}
         onToggleLeft={handleToggleLeft}
         onToggleRight={handleToggleRight}
-        onToggleStreetView={() => {
-          if (!streetViewOpen) {
-            setStreetViewPinnedStopId(null);
-            setStreetViewFollow(true);
-            setPausedSvTarget(null);
-            setStreetViewOpen(true);
-          } else {
-            setStreetViewOpen(false);
-          }
-        }}
         onSelectDistrict={handleSelectDistrict}
         onSelectViewMode={(mode) => {
           setViewMode(mode);
@@ -841,6 +905,8 @@ export function App() {
                 stops={stops}
                 legs={effectiveLegs}
                 activeStopIndex={activeStopIndex}
+                photoSpots={visiblePhotoSpots}
+                activePhotoSpotId={activePhotoContext?.curatedSpot?.landmarkId ?? null}
                 walkInputRef={walkInputRef}
                 onLookChange={(h, p) => {
                   setCameraHeadingDeg(h);
@@ -854,6 +920,8 @@ export function App() {
                   setCameraSettings((c) => ({ ...c, focalLengthMm: f }))
                 }
                 onSelectStop={handleSelectStop}
+                onSelectPhotoSpot={(spot) => openSpotPhotos(spot)}
+                onClickFacade={handleClickFacade}
                 onTileStatus={handleTileStatus}
                 onGoogle3dError={handleGoogle3dError}
               />
@@ -903,13 +971,13 @@ export function App() {
 
         {viewMode === 'street' && (
           <div className="scene-hint-chip">
-            Drag to look · Scroll focal · WASD walk · Double-click ground to step
+            Drag to look · Scroll focal · WASD walk · Tap photo pings or buildings
           </div>
         )}
 
         {isMobile && mobileHintVisible && (viewMode === 'street' || viewMode === 'vr') && (
           <div className="mobile-gesture-hint" role="status">
-            Drag to look · Left pad to walk · Pinch to zoom
+            Tap photo pings or facades · Drag look · Left pad walk
           </div>
         )}
 
@@ -1051,15 +1119,7 @@ export function App() {
           }
           showToast(`Saved camera framing to Stop ${idx + 1}`);
         }}
-        onPreviewStopStreetView={(idx) => {
-          const targetStop = stops[idx];
-          if (!targetStop) return;
-          setStreetViewPinnedStopId(targetStop.id);
-          setStreetViewFollow(false);
-          setPausedSvTarget(null);
-          setStreetViewOpen(true);
-          if (isMobile) setLeftOpen(false);
-        }}
+        onPreviewStopPhotos={handlePreviewStopPhotos}
         onMoveStopOrder={(idx, dir) => {
           const target = idx + dir;
           if (target < 0 || target >= stops.length) return;
@@ -1135,32 +1195,12 @@ export function App() {
         onSelectStop={handleSelectStop}
       />
 
-      <StreetViewFloatingWindow
-        open={streetViewOpen}
-        apiKey={googleApiKey}
+      <FacadePhotoModal
+        context={activePhotoContext}
         isMobile={isMobile}
         rightOpen={rightOpen}
-        target={streetViewTarget}
-        followCamera={streetViewFollow}
-        onToggleFollow={() => {
-          if (streetViewPinnedStopId !== null) {
-            setStreetViewPinnedStopId(null);
-            setStreetViewFollow(true);
-            setPausedSvTarget(null);
-          } else if (streetViewFollow) {
-            setPausedSvTarget(liveCameraSvTarget);
-            setStreetViewFollow(false);
-          } else {
-            setPausedSvTarget(null);
-            setStreetViewFollow(true);
-          }
-        }}
-        onClose={() => setStreetViewOpen(false)}
-        onOpenApiSettings={() => setLayerModalOpen(true)}
-        onSyncPovTo3D={(h, p) => {
-          setCameraHeadingDeg(h);
-          setCameraPitchDeg(p);
-        }}
+        onClose={() => setActivePhotoContext(null)}
+        onJumpToSpot={handleJumpToPhotoSpot}
       />
 
       <GoogleApiModal

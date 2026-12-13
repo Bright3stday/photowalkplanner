@@ -756,6 +756,7 @@ export class OsmCityTileManager {
         metalness: 0.14,
       });
       const wallMesh = new THREE.Mesh(wallGeom, wallMat);
+      wallMesh.userData.isFacadeWall = true;
       wallMesh.castShadow = true;
       wallMesh.receiveShadow = true;
       group.add(wallMesh);

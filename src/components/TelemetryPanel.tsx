@@ -296,7 +296,7 @@ export function TelemetryPanel({
             </button>
           </div>
 
-          <div className="toggle-row" style={{ marginTop: 6, marginBottom: 8 }}>
+          <div className="toggle-row" style={{ marginTop: 6 }}>
             <span>3D sky sun path arc</span>
             <button
               type="button"
@@ -304,6 +304,19 @@ export function TelemetryPanel({
               aria-checked={cameraSettings.showSunArc}
               className={`switch-btn ${cameraSettings.showSunArc ? 'is-on' : ''}`}
               onClick={() => onUpdateCamera({ showSunArc: !cameraSettings.showSunArc })}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+
+          <div className="toggle-row" style={{ marginTop: 6, marginBottom: 8 }}>
+            <span>3D facade photo pins</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={cameraSettings.showPhotoPins}
+              className={`switch-btn ${cameraSettings.showPhotoPins ? 'is-on' : ''}`}
+              onClick={() => onUpdateCamera({ showPhotoPins: !cameraSettings.showPhotoPins })}
             >
               <span className="switch-knob" />
             </button>

@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import chinatownData from '../../../public/data/chinatown-district.json';
 import jooChiatData from '../../../public/data/joo-chiat-district.json';
-import { CHINATOWN_LANDMARKS, JOO_CHIAT_LANDMARKS, PHOTOWALK_PRESETS } from '../../data/presets.ts';
+import {
+  findNearestLandmarkPhotoSpot,
+  LANDMARK_PHOTO_SPOTS,
+} from '../../data/landmarkPhotos.ts';
+import {
+  CHINATOWN_LANDMARKS,
+  JOO_CHIAT_LANDMARKS,
+  PHOTOWALK_PRESETS,
+  SINGAPORE_LANDMARKS,
+} from '../../data/presets.ts';
 import { isInsideChinatownBbox, isInsideJooChiatBbox } from '../../services/jooChiatLoader.ts';
+import { parseCommonsGeosearchResponse } from '../../services/wikimediaPhotos.ts';
 import {
   checkNoteLightMismatch,
   describeLight,
@@ -427,6 +437,107 @@ describe('Google Street View floating preview helpers', () => {
     expect(fovDegToStreetViewZoom(45)).toBeCloseTo(2, 3);
   });
 });
+
+describe('Curated facade photo spots & Wikimedia Commons parser', () => {
+  it('provides verified HTTPS Wikimedia photos for every Joo Chiat and Chinatown landmark without Keong Saik', () => {
+    expect(LANDMARK_PHOTO_SPOTS.length).toBe(SINGAPORE_LANDMARKS.length);
+    for (const lm of SINGAPORE_LANDMARKS) {
+      const match = LANDMARK_PHOTO_SPOTS.find((s) => s.landmarkId === lm.id);
+      expect(match).toBeDefined();
+      expect(match!.district).toBe(lm.district);
+      expect(match!.photos.length).toBeGreaterThanOrEqual(2);
+      for (const p of match!.photos) {
+        expect(p.thumbUrl).toMatch(/^https:\/\/(thumb|upload)\.wikimedia\.org\//);
+        expect(p.pageUrl).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
+        expect(p.author.length).toBeGreaterThan(0);
+        expect(p.license.length).toBeGreaterThan(0);
+        expect(p.title.toLowerCase()).not.toContain('keong saik');
+      }
+    }
+    expect(JSON.stringify(LANDMARK_PHOTO_SPOTS).toLowerCase()).not.toContain('keong saik');
+  });
+
+  it('matches nearest curated facade spot near Koon Seng Rd and returns null outside districts', () => {
+    const koonSeng = findNearestLandmarkPhotoSpot(1.31009, 103.90227);
+    expect(koonSeng?.spot.landmarkId).toBe('lm-koon-seng-row');
+
+    const tokyo = findNearestLandmarkPhotoSpot(35.6762, 139.6503);
+    expect(tokyo).toBeNull();
+  });
+
+  it('parses, sanitizes, sorts by distance, filters non-rasters, and deduplicates Wikimedia geosearch output', () => {
+    const sampleResponse = {
+      query: {
+        pages: {
+          '10': {
+            pageid: 10,
+            title: 'File:Vector_Map_Skip.svg',
+            coordinates: [{ lat: 1.3101, lon: 103.9023 }],
+            imageinfo: [{ thumburl: 'https://upload.wikimedia.org/skip.svg' }],
+          },
+          '20': {
+            pageid: 20,
+            title: 'File:Farther_Shophouse.jpg',
+            coordinates: [{ lat: 1.311, lon: 103.903 }],
+            imageinfo: [
+              {
+                thumburl: 'https://thumb.wikimedia.org/farther.jpg?utm_source=test',
+                descriptionurl: 'https://commons.wikimedia.org/wiki/File:Farther_Shophouse.jpg',
+                extmetadata: {
+                  Artist: { value: '<a href="https://example.com">Alice Photographer</a>' },
+                  LicenseShortName: { value: 'CC BY 4.0' },
+                  ImageDescription: { value: '<span>Pastel <b>cornice</b> relief</span>' },
+                  DateTimeOriginal: { value: '2024-05-01 10:00:00' },
+                },
+              },
+            ],
+          },
+          '30': {
+            pageid: 30,
+            title: 'File:Closest_Shophouse.jpg',
+            coordinates: [{ lat: 1.3101, lon: 103.9023 }],
+            imageinfo: [
+              {
+                thumburl: 'https://thumb.wikimedia.org/closest.jpg',
+                descriptionurl: 'https://commons.wikimedia.org/wiki/File:Closest_Shophouse.jpg',
+                extmetadata: {
+                  Artist: { value: 'Bob' },
+                  LicenseShortName: { value: 'CC BY-SA 4.0' },
+                },
+              },
+            ],
+          },
+          '40': {
+            pageid: 40,
+            title: 'File:Duplicate_Curated.jpg',
+            coordinates: [{ lat: 1.31009, lon: 103.90227 }],
+            imageinfo: [
+              {
+                thumburl: 'https://thumb.wikimedia.org/already-curated.jpg',
+                descriptionurl: 'https://commons.wikimedia.org/wiki/File:Duplicate_Curated.jpg',
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const parsed = parseCommonsGeosearchResponse(
+      sampleResponse,
+      1.31009,
+      103.90227,
+      new Set(['https://thumb.wikimedia.org/already-curated.jpg']),
+    );
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].title).toBe('Closest Shophouse');
+    expect(parsed[0].distanceM).toBeLessThan(parsed[1].distanceM!);
+    expect(parsed[1].thumbUrl).toBe('https://thumb.wikimedia.org/farther.jpg');
+    expect(parsed[1].author).toBe('Alice Photographer');
+    expect(parsed[1].caption).toBe('Pastel cornice relief');
+    expect(parsed[1].captureDate).toBe('2024');
+  });
+});
+
 
 
 
