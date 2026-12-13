@@ -19,6 +19,7 @@ import type {
   DataSourceMode,
   GeocodingResult,
   JooChiatLandmark,
+  PhotowalkDistrictId,
   PhotowalkPreset,
   ViewMode,
 } from '../types/photowalk.ts';
@@ -26,16 +27,19 @@ import type {
 interface TopBarProps {
   walkName: string;
   cityName: string;
+  activeDistrict: PhotowalkDistrictId | 'custom';
   viewMode: ViewMode;
   dataSource: DataSourceMode;
   hasGoogleKey: boolean;
   presets: PhotowalkPreset[];
   landmarks: JooChiatLandmark[];
+  districtLandmarks: JooChiatLandmark[];
   activePresetId: string;
   leftOpen: boolean;
   rightOpen: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
+  onSelectDistrict: (district: PhotowalkDistrictId) => void;
   onSelectViewMode: (mode: ViewMode) => void;
   onSelectPreset: (preset: PhotowalkPreset) => void;
   onSelectLandmark: (landmark: JooChiatLandmark) => void;
@@ -53,16 +57,19 @@ const VIEW_MODES: Array<{ id: ViewMode; label: string; shortLabel: string; icon:
 
 export function TopBar({
   cityName,
+  activeDistrict,
   viewMode,
   dataSource,
   hasGoogleKey,
   presets,
   landmarks,
+  districtLandmarks,
   activePresetId,
   leftOpen,
   rightOpen,
   onToggleLeft,
   onToggleRight,
+  onSelectDistrict,
   onSelectViewMode,
   onSelectPreset,
   onSelectLandmark,
@@ -123,8 +130,18 @@ export function TopBar({
         setPresetsOpen(false);
       }
     };
+    const onDocKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPresetsOpen(false);
+        setResults([]);
+      }
+    };
     document.addEventListener('pointerdown', onDocPointerDown);
-    return () => document.removeEventListener('pointerdown', onDocPointerDown);
+    document.addEventListener('keydown', onDocKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown);
+      document.removeEventListener('keydown', onDocKeyDown);
+    };
   }, []);
 
   const dataSourceBadge =
@@ -150,7 +167,14 @@ export function TopBar({
           <PanelLeft size={16} />
         </button>
 
-        <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <svg
+          className="topbar-logo-svg"
+          width="24"
+          height="24"
+          viewBox="0 0 32 32"
+          fill="none"
+          aria-hidden="true"
+        >
           <rect width="32" height="32" rx="7" fill="#1b1f26" />
           <circle cx="16" cy="16" r="10" stroke="#F2A93B" strokeWidth="1.8" />
           <path
@@ -163,7 +187,27 @@ export function TopBar({
         </svg>
 
         <h1 className="topbar-title">PhotoWalk</h1>
-        <span className="topbar-city-tag">{cityName}</span>
+
+        <div className="district-switcher" role="group" aria-label="Select photowalk area">
+          <button
+            id="district-btn-joo-chiat"
+            type="button"
+            className={`district-switcher-btn ${activeDistrict === 'joo-chiat' ? 'is-selected' : ''}`}
+            onClick={() => onSelectDistrict('joo-chiat')}
+          >
+            Joo Chiat
+          </button>
+          <button
+            id="district-btn-chinatown"
+            type="button"
+            className={`district-switcher-btn ${activeDistrict === 'chinatown' ? 'is-selected' : ''}`}
+            onClick={() => onSelectDistrict('chinatown')}
+          >
+            Chinatown
+          </button>
+        </div>
+
+        {activeDistrict === 'custom' && <span className="topbar-city-tag">{cityName}</span>}
       </div>
 
       {/* Location & Joo Chiat Landmark Search */}
@@ -318,36 +362,64 @@ export function TopBar({
 
           {presetsOpen && (
             <div className="presets-popover">
-              <div className="section-label" style={{ padding: '4px 8px 4px' }}>
-                Curated Singapore PhotoWalks
-              </div>
-              {presets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`dropdown-item ${p.id === activePresetId ? 'is-active' : ''}`}
-                  onClick={() => {
-                    onSelectPreset(p);
-                    setPresetsOpen(false);
-                  }}
+              {(activeDistrict === 'chinatown'
+                ? ([
+                    {
+                      id: 'chinatown',
+                      heading: 'Chinatown PhotoWalks',
+                      items: presets.filter((p) => p.district === 'chinatown'),
+                    },
+                    {
+                      id: 'joo-chiat',
+                      heading: 'Joo Chiat & Katong PhotoWalks',
+                      items: presets.filter((p) => p.district === 'joo-chiat'),
+                    },
+                  ] as const)
+                : ([
+                    {
+                      id: 'joo-chiat',
+                      heading: 'Joo Chiat & Katong PhotoWalks',
+                      items: presets.filter((p) => p.district === 'joo-chiat'),
+                    },
+                    {
+                      id: 'chinatown',
+                      heading: 'Chinatown PhotoWalks',
+                      items: presets.filter((p) => p.district === 'chinatown'),
+                    },
+                  ] as const)
+              ).map((group, gIdx) => (
+                <div
+                  key={group.id}
+                  style={
+                    gIdx > 0
+                      ? {
+                          marginTop: 4,
+                          paddingTop: 4,
+                          borderTop: '1px solid rgba(255,255,255,0.08)',
+                        }
+                      : undefined
+                  }
                 >
-                  <span className="dropdown-item-title">
-                    {p.name}
-                    <span
-                      style={{
-                        marginLeft: 6,
-                        fontSize: 9.5,
-                        color: '#9ca0a8',
-                        fontWeight: 500,
+                  <div className="section-label" style={{ padding: '4px 8px 4px' }}>
+                    {group.heading}
+                  </div>
+                  {group.items.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`dropdown-item ${p.id === activePresetId ? 'is-active' : ''}`}
+                      onClick={() => {
+                        onSelectPreset(p);
+                        setPresetsOpen(false);
                       }}
                     >
-                      ({p.city.replace(', SG', '')})
-                    </span>
-                  </span>
-                  <span className="dropdown-item-sub">
-                    {p.stops.length} stops · {p.description}
-                  </span>
-                </button>
+                      <span className="dropdown-item-title">{p.name}</span>
+                      <span className="dropdown-item-sub">
+                        {p.stops.length} stops · {p.description}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               ))}
 
               <div
@@ -358,9 +430,9 @@ export function TopBar({
                   borderTop: '1px solid rgba(255,255,255,0.08)',
                 }}
               >
-                Quick-Jump Heritage Hotspots
+                Quick-Jump {activeDistrict === 'chinatown' ? 'Chinatown' : 'Joo Chiat'} Hotspots
               </div>
-              {landmarks.map((lm) => (
+              {districtLandmarks.map((lm) => (
                 <button
                   key={lm.id}
                   type="button"
@@ -378,8 +450,7 @@ export function TopBar({
                     <span>{lm.name}</span>
                   </span>
                   <span className="dropdown-item-sub">
-                    {lm.district === 'chinatown' ? 'Chinatown' : 'Joo Chiat'} · {lm.street} ·{' '}
-                    {lm.bestWindow} · {lm.focalLengthMm}mm
+                    {lm.street} · {lm.bestWindow} · {lm.focalLengthMm}mm
                   </span>
                 </button>
               ))}

@@ -343,10 +343,15 @@ async function fetchDistrictDataset(districtId: BundledDistrictId): Promise<JooC
   if (!promise) {
     const filename =
       districtId === 'chinatown' ? 'chinatown-district.json' : 'joo-chiat-district.json';
-    promise = fetch(`${import.meta.env.BASE_URL}data/${filename}`).then((res) => {
-      if (!res.ok) throw new Error(`${districtId} dataset HTTP ${res.status}`);
-      return res.json() as Promise<JooChiatDataset>;
-    });
+    promise = fetch(`${import.meta.env.BASE_URL}data/${filename}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`${districtId} dataset HTTP ${res.status}`);
+        return res.json() as Promise<JooChiatDataset>;
+      })
+      .catch((err) => {
+        cachedDatasetPromises.delete(districtId);
+        throw err;
+      });
     cachedDatasetPromises.set(districtId, promise);
   }
   return promise;
@@ -371,6 +376,7 @@ export async function getBundledNamedRoadsAt(
 export class JooChiatDistrictManager {
   readonly root: THREE.Group;
   private builtKey = '';
+  private loadedDistrictId: BundledDistrictId | null = null;
   private shophouseMat: THREE.MeshStandardMaterial | null = null;
   private modernMat: THREE.MeshStandardMaterial | null = null;
   private nightGlow = 0;
@@ -393,6 +399,7 @@ export class JooChiatDistrictManager {
 
   clear() {
     this.builtKey = '';
+    this.loadedDistrictId = null;
     this.shophouseMat = null;
     this.modernMat = null;
     while (this.root.children.length > 0) {
@@ -416,11 +423,16 @@ export class JooChiatDistrictManager {
     if (this.builtKey === key) return;
     const token = ++this.activeLoadToken;
 
+    if (this.loadedDistrictId !== null && this.loadedDistrictId !== targetDistrict) {
+      this.clear();
+    }
+
     const dataset = await fetchDistrictDataset(targetDistrict);
     if (token !== this.activeLoadToken) return;
 
     this.clear();
     this.builtKey = key;
+    this.loadedDistrictId = targetDistrict;
 
       const shopWallAcc = createAccumulator();
       const shopRoofAcc = createAccumulator();

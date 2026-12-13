@@ -366,7 +366,11 @@
 
   .topbar-brand {
     order: 1;
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .topbar-title {
+    display: none;
   }
 
   .topbar-actions {

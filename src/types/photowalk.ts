@@ -84,9 +84,12 @@ export interface WalkTimeline {
   endMinutes: number;
 }
 
+export type PhotowalkDistrictId = 'joo-chiat' | 'chinatown';
+
 export interface PhotowalkPreset {
   id: string;
   name: string;
+  district: PhotowalkDistrictId;
   city: string;
   country: string;
   description: string;

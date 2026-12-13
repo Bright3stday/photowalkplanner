@@ -12,7 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useRef } from 'react';
-import type { CanyonSettings, RouteStop, WalkTimeline } from '../types/photowalk.ts';
+import type {
+  CanyonSettings,
+  PhotowalkDistrictId,
+  PhotowalkPreset,
+  RouteStop,
+  WalkTimeline,
+} from '../types/photowalk.ts';
 import {
   checkNoteLightMismatch,
   facadeLight,
@@ -32,6 +38,10 @@ import {
 
 interface RouteSidebarProps {
   open: boolean;
+  walkName: string;
+  presets: PhotowalkPreset[];
+  activePresetId: string;
+  activeDistrict: PhotowalkDistrictId | 'custom';
   dateStr: string;
   startMinutes: number;
   utcOffsetMinutes: number;
@@ -44,6 +54,8 @@ interface RouteSidebarProps {
   canyonSettings: CanyonSettings;
   solarNoonMinutes: number | null;
   onClose: () => void;
+  onSelectDistrict: (district: PhotowalkDistrictId, keepOpen?: boolean) => void;
+  onSelectPreset: (preset: PhotowalkPreset, keepOpen?: boolean) => void;
   onChangeDate: (dateStr: string) => void;
   onChangeStartMinutes: (minutes: number) => void;
   onChangeUtcOffset: (offset: number) => void;
@@ -66,6 +78,10 @@ const UTC_OFFSETS = [
 
 export function RouteSidebar({
   open,
+  walkName,
+  presets,
+  activePresetId,
+  activeDistrict,
   dateStr,
   startMinutes,
   utcOffsetMinutes,
@@ -78,6 +94,8 @@ export function RouteSidebar({
   canyonSettings,
   solarNoonMinutes,
   onClose,
+  onSelectDistrict,
+  onSelectPreset,
   onChangeDate,
   onChangeStartMinutes,
   onChangeUtcOffset,
@@ -97,6 +115,11 @@ export function RouteSidebar({
 
   const distKm = (timeline.totalDistanceM / 1000).toFixed(2);
   const totalMins = Math.round(timeline.totalMinutes);
+  const districtPresets =
+    activeDistrict === 'custom'
+      ? presets
+      : presets.filter((p) => p.district === activeDistrict);
+  const hasSelectedPreset = districtPresets.some((p) => p.id === activePresetId);
 
   const stopWindowsKey = stops
     .map(
@@ -136,6 +159,47 @@ export function RouteSidebar({
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Collapse Route Panel">
           <X size={14} />
         </button>
+      </div>
+
+      {/* Active District & Photowalk Selector */}
+      <div className="sidebar-section">
+        <div className="section-label">Active PhotoWalk</div>
+        <div className="sidebar-district-tabs" role="group" aria-label="Choose photowalk neighborhood">
+          <button
+            id="sidebar-district-joo-chiat"
+            type="button"
+            className={`choice-chip ${activeDistrict === 'joo-chiat' ? 'is-selected' : ''}`}
+            onClick={() => onSelectDistrict('joo-chiat', true)}
+          >
+            Joo Chiat
+          </button>
+          <button
+            id="sidebar-district-chinatown"
+            type="button"
+            className={`choice-chip ${activeDistrict === 'chinatown' ? 'is-selected' : ''}`}
+            onClick={() => onSelectDistrict('chinatown', true)}
+          >
+            Chinatown
+          </button>
+        </div>
+        <select
+          id="sidebar-walk-select"
+          aria-label="Select photowalk route"
+          className="compact-select"
+          style={{ width: '100%', marginTop: 6 }}
+          value={hasSelectedPreset ? activePresetId : '__custom__'}
+          onChange={(e) => {
+            const chosen = presets.find((p) => p.id === e.target.value);
+            if (chosen) onSelectPreset(chosen, true);
+          }}
+        >
+          {!hasSelectedPreset && <option value="__custom__">{walkName}</option>}
+          {districtPresets.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} ({p.stops.length} stops)
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Walk Schedule Controls */}

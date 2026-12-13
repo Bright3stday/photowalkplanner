@@ -11,9 +11,18 @@ import { TelemetryPanel } from './components/TelemetryPanel.tsx';
 import { TimeWalkDock } from './components/TimeWalkDock.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { ViewfinderOverlay } from './components/ViewfinderOverlay.tsx';
-import { PHOTOWALK_PRESETS, SINGAPORE_LANDMARKS } from './data/presets.ts';
+import {
+  CHINATOWN_LANDMARKS,
+  JOO_CHIAT_LANDMARKS,
+  PHOTOWALK_PRESETS,
+  SINGAPORE_LANDMARKS,
+} from './data/presets.ts';
 import { getStoredGoogleApiKey, saveGoogleApiKey } from './services/googleMaps.ts';
-import { isInsideChinatownBbox, isInsideJooChiatBbox } from './services/jooChiatLoader.ts';
+import {
+  getBundledDistrictAt,
+  isInsideChinatownBbox,
+  isInsideJooChiatBbox,
+} from './services/jooChiatLoader.ts';
 import { fetchPedestrianRouteLegs } from './services/routing.ts';
 import { resolveStopStreet } from './services/streetLookup.ts';
 import type {
@@ -23,6 +32,7 @@ import type {
   DataSourceMode,
   GeocodingResult,
   JooChiatLandmark,
+  PhotowalkDistrictId,
   PhotowalkPreset,
   RoutedLeg,
   RouteStop,
@@ -362,33 +372,62 @@ export function App() {
     [],
   );
 
-  const handleSelectPreset = (preset: PhotowalkPreset) => {
-    setIsPlayingWalk(false);
-    setIsPlayingSolar(false);
-    setActivePresetId(preset.id);
-    setWalkName(preset.name);
-    setCityName(preset.city);
-    setOrigin(preset.center);
-    setUtcOffsetMinutes(preset.utcOffsetMinutes);
-    setStartMinutes(preset.defaultStartMinutes);
-    setMinutesOfDay(preset.defaultStartMinutes);
-    setWalkingSpeedKmh(preset.walkingSpeedKmh);
-    setStops(preset.stops);
-    setActiveStopIndex(0);
-    setRouteProgress(0);
-    setWalkerLat(preset.stops[0].lat);
-    setWalkerLng(preset.stops[0].lng);
-    setCameraHeadingDeg(preset.stops[0].headingDeg);
-    setCameraPitchDeg(preset.stops[0].pitchDeg);
-    if (preset.stops[0].focalLengthMm) {
-      setCameraSettings((c) => ({ ...c, focalLengthMm: preset.stops[0].focalLengthMm! }));
-    }
-    if (isMobile) {
-      setLeftOpen(false);
-      setRightOpen(false);
-    }
-    showToast(`Loaded ${preset.city} — ${preset.name}`);
-  };
+  const activeDistrict: PhotowalkDistrictId | 'custom' = useMemo(() => {
+    const geoDistrict = getBundledDistrictAt(origin.lat, origin.lng);
+    if (geoDistrict) return geoDistrict;
+    const matched = PHOTOWALK_PRESETS.find((p) => p.id === activePresetId);
+    return matched?.district ?? 'custom';
+  }, [origin.lat, origin.lng, activePresetId]);
+
+  const activeDistrictLandmarks = useMemo(() => {
+    if (activeDistrict === 'chinatown') return CHINATOWN_LANDMARKS;
+    if (activeDistrict === 'joo-chiat') return JOO_CHIAT_LANDMARKS;
+    return SINGAPORE_LANDMARKS;
+  }, [activeDistrict]);
+
+  useEffect(() => {
+    document.title = `PhotoWalk Planner · ${cityName} — 3D Light & Route Scout`;
+  }, [cityName]);
+
+  const handleSelectPreset = useCallback(
+    (preset: PhotowalkPreset, keepDrawersOpen = false) => {
+      setIsPlayingWalk(false);
+      setIsPlayingSolar(false);
+      setActivePresetId(preset.id);
+      setWalkName(preset.name);
+      setCityName(preset.city);
+      setOrigin(preset.center);
+      setUtcOffsetMinutes(preset.utcOffsetMinutes);
+      setStartMinutes(preset.defaultStartMinutes);
+      setMinutesOfDay(preset.defaultStartMinutes);
+      setWalkingSpeedKmh(preset.walkingSpeedKmh);
+      setStops(preset.stops);
+      setActiveStopIndex(0);
+      setRouteProgress(0);
+      setWalkerLat(preset.stops[0].lat);
+      setWalkerLng(preset.stops[0].lng);
+      setCameraHeadingDeg(preset.stops[0].headingDeg);
+      setCameraPitchDeg(preset.stops[0].pitchDeg);
+      if (preset.stops[0].focalLengthMm) {
+        setCameraSettings((c) => ({ ...c, focalLengthMm: preset.stops[0].focalLengthMm! }));
+      }
+      if (isMobile && !keepDrawersOpen) {
+        setLeftOpen(false);
+        setRightOpen(false);
+      }
+      showToast(`Loaded ${preset.city} — ${preset.name}`);
+    },
+    [isMobile, showToast],
+  );
+
+  const handleSelectDistrict = useCallback(
+    (district: PhotowalkDistrictId, keepDrawersOpen = false) => {
+      const targetPreset =
+        PHOTOWALK_PRESETS.find((p) => p.district === district) ?? PHOTOWALK_PRESETS[0];
+      handleSelectPreset(targetPreset, keepDrawersOpen);
+    },
+    [handleSelectPreset],
+  );
 
   const handleSelectLandmark = useCallback(
     (lm: JooChiatLandmark) => {
@@ -615,16 +654,19 @@ export function App() {
       <TopBar
         walkName={walkName}
         cityName={cityName}
+        activeDistrict={activeDistrict}
         viewMode={viewMode}
         dataSource={dataSource}
         hasGoogleKey={Boolean(googleApiKey.trim())}
         presets={PHOTOWALK_PRESETS}
         landmarks={SINGAPORE_LANDMARKS}
+        districtLandmarks={activeDistrictLandmarks}
         activePresetId={activePresetId}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         onToggleLeft={handleToggleLeft}
         onToggleRight={handleToggleRight}
+        onSelectDistrict={handleSelectDistrict}
         onSelectViewMode={(mode) => {
           setViewMode(mode);
           if (isMobile) {
@@ -803,7 +845,7 @@ export function App() {
             telemetry={telemetry}
             stops={stops}
             legs={effectiveLegs}
-            landmarks={SINGAPORE_LANDMARKS}
+            landmarks={activeDistrictLandmarks}
             activeStopIndex={activeStopIndex}
             dropMode={dropMode}
             onToggleDropMode={() => setDropMode((v) => !v)}
@@ -865,6 +907,10 @@ export function App() {
 
       <RouteSidebar
         open={leftOpen}
+        walkName={walkName}
+        presets={PHOTOWALK_PRESETS}
+        activePresetId={activePresetId}
+        activeDistrict={activeDistrict}
         dateStr={dateStr}
         startMinutes={startMinutes}
         utcOffsetMinutes={utcOffsetMinutes}
@@ -877,6 +923,8 @@ export function App() {
         canyonSettings={canyonSettings}
         solarNoonMinutes={telemetry.sunTimes.solarNoon}
         onClose={() => setLeftOpen(false)}
+        onSelectDistrict={handleSelectDistrict}
+        onSelectPreset={handleSelectPreset}
         onChangeDate={setDateStr}
         onChangeStartMinutes={(m) => {
           setStartMinutes(m);

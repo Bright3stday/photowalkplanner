@@ -102,6 +102,49 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
+/* District Switcher (Joo Chiat vs Chinatown) */
+.district-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid var(--border-hairline);
+  gap: 2px;
+}
+
+.district-switcher-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.district-switcher-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.district-switcher-btn.is-selected {
+  background: rgba(242, 169, 59, 0.18);
+  color: var(--accent-gold);
+  box-shadow: inset 0 0 0 1px rgba(242, 169, 59, 0.42);
+}
+
+.sidebar-district-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.sidebar-district-tabs .choice-chip {
+  text-align: center;
+}
+
 /* Search Input */
 .search-input-box {
   position: relative;
@@ -878,13 +921,24 @@
   }
 
   .icon-btn {
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
   }
 
   .pill-btn {
-    padding: 5px 8px;
-    min-height: 32px;
+    padding: 4px 7px;
+    min-height: 30px;
+    font-size: 11px;
+  }
+
+  .district-switcher-btn {
+    padding: 3px 6px;
+    font-size: 10.5px;
+  }
+
+  .topbar-logo-svg {
+    width: 20px;
+    height: 20px;
   }
 
   .dock-play-btn {
@@ -931,5 +985,11 @@
   .precision-slider::-moz-range-thumb {
     width: 18px;
     height: 18px;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar-logo-svg {
+    display: none;
   }
 }

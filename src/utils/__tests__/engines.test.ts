@@ -328,31 +328,59 @@ describe('Facade light engine & Singapore Chinatown photowalk', () => {
     expect(checkNoteLightMismatch('Morning sunrise shadows', 4, morningMins, noonMins)).toBeNull();
   });
 
-  it('bundles valid Singapore Chinatown OSM dataset, landmarks, and curated presets', () => {
+  it('bundles valid Singapore Chinatown OSM dataset, 11 key landmarks, and separate selectable presets', () => {
     expect(chinatownData.buildings.length).toBeGreaterThan(1000);
     const namedCtRoads = (chinatownData.roads as Array<{ n?: string }>).filter((r) => Boolean(r.n));
     expect(namedCtRoads.length).toBeGreaterThan(200);
 
+    expect(CHINATOWN_LANDMARKS.length).toBe(11);
     for (const lm of CHINATOWN_LANDMARKS) {
+      expect(lm.district).toBe('chinatown');
       expect(isInsideChinatownBbox(lm.lat, lm.lng)).toBe(true);
     }
 
-    const ctGolden = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-heritage-golden');
-    const ctMorning = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-morning-craft');
-    expect(ctGolden).toBeDefined();
-    expect(ctMorning).toBeDefined();
-    expect(isInsideChinatownBbox(ctGolden!.center.lat, ctGolden!.center.lng)).toBe(true);
-    expect(ctGolden!.stops.every((s) => typeof s.streetBearingDeg === 'number' && s.streetName)).toBe(true);
+    for (const preset of PHOTOWALK_PRESETS) {
+      expect(['joo-chiat', 'chinatown']).toContain(preset.district);
+    }
+
+    const ctPresets = PHOTOWALK_PRESETS.filter((p) => p.district === 'chinatown');
+    const jcPresets = PHOTOWALK_PRESETS.filter((p) => p.district === 'joo-chiat');
+    expect(ctPresets.length).toBeGreaterThanOrEqual(2);
+    expect(jcPresets.length).toBeGreaterThanOrEqual(2);
+
+    const ctGolden = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-heritage-golden')!;
+    const ctMorning = PHOTOWALK_PRESETS.find((p) => p.id === 'chinatown-morning-craft')!;
+    expect(ctGolden.stops).toHaveLength(7);
+    expect(ctMorning.stops).toHaveLength(5);
+
+    const keyNames = ctGolden.stops.map((s) => s.name);
+    expect(keyNames[0]).toContain("People's Park");
+    expect(keyNames[1]).toContain('Pagoda Street');
+    expect(keyNames[2]).toContain('Temple');
+    expect(keyNames[3]).toContain('Sri Mariamman');
+    expect(keyNames[4]).toContain('Club Street');
+    expect(keyNames[5]).toContain('Buddha Tooth Relic');
+    expect(keyNames[6]).toContain('Keong Saik');
+
+    for (const stop of [...ctGolden.stops, ...ctMorning.stops]) {
+      expect(isInsideChinatownBbox(stop.lat, stop.lng)).toBe(true);
+      expect(typeof stop.streetBearingDeg).toBe('number');
+      expect(stop.streetName).toBeTruthy();
+    }
 
     const tl = buildWalkTimeline(
-      ctGolden!.stops,
+      ctGolden.stops,
       [],
-      ctGolden!.defaultStartMinutes,
-      ctGolden!.walkingSpeedKmh,
+      ctGolden.defaultStartMinutes,
+      ctGolden.walkingSpeedKmh,
       '2027-01-23',
-      ctGolden!.utcOffsetMinutes,
+      ctGolden.utcOffsetMinutes,
     );
-    expect(tl.stops).toHaveLength(ctGolden!.stops.length);
+    expect(tl.stops).toHaveLength(7);
+    for (let i = 1; i < tl.stops.length; i++) {
+      expect(tl.stops[i].arriveMinutes).toBeGreaterThan(tl.stops[i - 1].departMinutes);
+    }
   });
 });
+
 
