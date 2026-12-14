@@ -1,226 +1,282 @@
 # PhotoWalk Planner
 
-A 3D/VR/AR photowalk scouting, street-canyon natural-light simulation, holographic facade photo previewing, and virtual camera framing web application built with React 19, TypeScript, Three.js, MapLibre GL, and `suncalc` v2.
+PhotoWalk Planner is a 3D, VR, and AR web application for photowalk scouts. The application simulates natural light in street canyons, shows hologram photo previews on facades, and models optical camera frames. It uses React 19, TypeScript, Three.js, MapLibre GL, and `suncalc` v2.
 
 **Live App:** https://bright3stday.github.io/photowalkplanner/
 
 ---
 
-## Key Features
+## Documentation Standard and Technical Terms
 
-- **Bundled Singapore Heritage 3D Districts + Global OSM 3D:**
-  - **Joo Chiat & Katong** ([`public/data/joo-chiat-district.json`](public/data/joo-chiat-district.json)): `2,965` OSM buildings (`2,715` shophouses, `240` modern, `10` temples), `1,264` roads (`668` named), and `25` parks rendered with procedural Peranakan five-foot-way arches, louvered French shutters, terracotta hipped roofs, and dusk lantern glow.
-  - **Chinatown** ([`public/data/chinatown-district.json`](public/data/chinatown-district.json)): `1,900` OSM buildings (`1,624` shophouses, `266` modern, `10` temples), `1,715` roads (`790` named), and `32` parks covering People's Park Complex, Pagoda St, Temple & Smith St, Sri Mariamman Temple, Masjid Jamae, Club St, Ann Siang Hill, Buddha Tooth Relic Temple, and Thian Hock Keng.
-  - **Global Horizon & Layer Switching:** Streams OpenFreeMap `z14` vector tiles for outer skyline context and any location searched worldwide, with optional Google Photorealistic 3D Tiles and Google Street View + Sun Path HUD.
-- **5 Curated Singapore PhotoWalks & 18 Landmarks:**
-  - *Joo Chiat & Katong (3 walks, 8 landmarks):* **Koon Seng & Joo Chiat Golden Hour** (`17:55`, 5 stops), **Joo Chiat Morning Light & Alleyways** (`07:25`, 4 stops), and **Katong Dusk & Blue Hour Glow** (`18:25`, 4 stops).
-  - *Chinatown (2 walks, 10 landmarks):* **Chinatown Heritage & Key Spots** (`17:55`, 6 stops) and **Chinatown Dawn Markets & Telok Ayer** (`07:25`, 5 stops).
-- **Street-Canyon Facade Light Engine:** Framework-free solar canyon model computing `whole facade lit`, `upper floors lit`, or `in shade` windows across both sides of a street, auto-resolving street axis bearings (`<= 35 m`) via `nearestStreet()`, altitude-aware light descriptions, live standing-position summaries, and stop-note mismatch warnings.
-- **Floating 3D Holographic Photo Waypoints & Facade Photo Viewer:** `18` curated photo spots (`44` curated Wikimedia Commons photos) anchored directly onto landmark facades as floating `.is-holo` hologram screens with progressive LOD and overlap culling, click-on-building raycast inspection, live Wikimedia Commons nearby geosearch (`160 m`), and zero-API-key Google Maps Street View links.
-- **PhotoPills Solar & Natural Light Simulator:** Exact `suncalc` v2 azimuth/elevation, 24-hour gradient light-band scrubber, shadow ratios, Kelvin color temperature, EV estimates, sky atmosphere presets (`Clear`, `Hazy`, `Cloudy`, `Overcast`), and calibrated directional street shadows (`±105 m` street / `±420 m` aerial frustum).
-- **Time-Synced Routing, Virtual Camera EVF, 2D Map, AR Sun & VR 360°:** FOSSGIS OSRM pedestrian routing, `14–200mm` optical framing across Full Frame / APS-C / M4/3 / Smartphone formats, persistent 2D MapLibre PhotoPills compass, live camera/compass AR Sun Finder, stereoscopic VR 360° + WebXR headset mode, mobile virtual walk thumbpad, and GPX/JSON import/export.
+This document follows the **ASD-STE100 Issue 9** framework for Simplified Technical English. Descriptive sections use simple present tense, active voice, and sentences with at most 25 words. Procedural sections use imperative commands and sentences with at most 20 words.
+
+This project declares the technical nouns and technical verbs in the table below.
+
+| Category | Approved Project Terms |
+|---|---|
+| Technical Nouns | `API`, `AR`, `azimuth`, `bearing`, `ENU`, `EV`, `EVF`, `FOV`, `GeoJSON`, `GPX`, `heading`, `JSON`, `MapLibre`, `MVT`, `OSM`, `OSRM`, `shophouse`, `VR`, `WebGL`, `WebXR` |
+| Technical Verbs | `cache`, `click`, `drag`, `export`, `import`, `parse`, `pinch`, `render`, `tap`, `zoom` |
 
 ---
 
-## Architecture & Data Flow
+## Key Features
+
+- **Bundled 3D Districts in Singapore:**
+  - **Joo Chiat and Katong** ([`public/data/joo-chiat-district.json`](public/data/joo-chiat-district.json)): The dataset holds `2,965` OSM buildings, `1,264` roads (`668` named roads), and `25` parks. The buildings include `2,715` shophouses, `240` modern structures, and `10` temples. Procedural facades draw arches, shutters, terracotta roofs, and dusk lantern glow.
+  - **Chinatown** ([`public/data/chinatown-district.json`](public/data/chinatown-district.json)): The dataset holds `1,900` OSM buildings, `1,715` roads (`790` named roads), and `32` parks. The buildings include `1,624` shophouses, `266` modern structures, and `10` temples.
+  - **Global Horizon and 3D Layers:** The 3D engine requests `z14` tiles from OpenFreeMap for outer skylines and global cities. You can switch to Google Photorealistic 3D Tiles or Google Street View HUD with your own API key.
+- **Curated Singapore Routes and Landmarks:**
+  - **Joo Chiat and Katong:** This district gives 3 routes (`Koon Seng & Joo Chiat Golden Hour`, `Joo Chiat Morning Light & Alleyways`, and `Katong Dusk & Blue Hour Glow`). These routes start at `17:55` (`5` stops), `07:25` (`4` stops), and `18:25` (`4` stops). The district also defines `8` heritage landmarks.
+  - **Chinatown:** This district gives 2 routes (`Chinatown Heritage & Key Spots` at `17:55` with `6` stops, and `Chinatown Dawn Markets & Telok Ayer` at `07:25` with `5` stops). It also defines `10` heritage landmarks.
+- **Street-Canyon Facade Light Engine:**
+  - This zero-dependency engine calculates `whole facade lit`, `upper floors lit`, and `in shade` windows for both street walls.
+  - It finds the street axis bearing within `35 m` via `nearestStreet()`, and adapts light labels to solar altitude. It also writes position summaries and warns you if stop notes disagree with arrival light.
+- **3D Hologram Waypoints and Facade Photo Viewer:**
+  - The app anchors `18` curated photo spots (`44` Wikimedia Commons photos) onto landmark facades as `.is-holo` screens.
+  - Detail rules show at most 1 hologram screen on mobile or 2 on desktop to prevent overlap.
+  - Click any hologram screen or building facade to view curated images, nearby `160 m` Wikimedia photos, and Google Maps Street View links.
+- **Solar and Natural Light Simulator:**
+  - The solar module calculates `suncalc` v2 azimuth, elevation, color temperature in Kelvin, and EV exposure. It also computes shadow ratios for 4 atmosphere modes (`Clear`, `Hazy`, `Cloudy`, and `Overcast`).
+  - A 24-hour gradient slider scrubs sunlight across the day. Directional shadows use a `±105 m` frustum on streets and a `±420 m` frustum in aerial view.
+- **Foot Routes, Virtual Camera EVF, 2D Map, AR, and VR:**
+  - FOSSGIS OSRM calculates pedestrian footpath routes and syncs solar time along the walk.
+  - The virtual camera models `14–200mm` lenses for `full-frame`, `aps-c`, `m43`, and `smartphone` sensors. The app adds a MapLibre compass, AR Sun views, VR 360° or WebXR support, mobile walk controls, and GPX or JSON export.
+
+---
+
+## System Architecture
+
+[`src/main.tsx`](src/main.tsx) starts React and passes state control to [`src/App.tsx`](src/App.tsx). [`src/App.tsx`](src/App.tsx) connects static catalogs, calculation engines, data services, Three.js modules, and interface panels.
 
 ```mermaid
 flowchart TD
-  Main["Entrypoint (src/main.tsx + src/styles/)"] --> App["Orchestrator (src/App.tsx)"]
+  Main["Entrypoint (src/main.tsx)"] --> App["Orchestrator (src/App.tsx)"]
   App --> Types["Domain Types (src/types/photowalk.ts)"]
-  App --> Data["Presets & Photo Catalogs (src/data/)"]
+  App --> Data["Presets and Photo Catalogs (src/data/)"]
   Data --> GeoData["Bundled OSM JSON (public/data/)"]
 
   App --> Utils["Core Engines (src/utils/)"]
-  Utils --> Solar["solar.ts + facadeLight.ts"]
-  Utils --> GeoOptics["geo.ts + optics.ts + routeTimeline.ts"]
-  Utils --> ArSvUtil["arProjection.ts + googleStreetView.ts"]
+  Utils --> Solar["solar.ts and facadeLight.ts"]
+  Utils --> GeoOptics["geo.ts, optics.ts, and routeTimeline.ts"]
+  Utils --> ArSvUtil["arProjection.ts and googleStreetView.ts"]
 
-  App --> Services["Data & API Services (src/services/)"]
-  Services --> StreetSvc["jooChiatLoader.ts + osmTiles.ts + streetLookup.ts"]
-  Services --> ExtSvc["routing.ts + geocoding.ts + wikimediaPhotos.ts + googleMaps.ts"]
+  App --> Services["Data Services (src/services/)"]
+  Services --> StreetSvc["jooChiatLoader.ts, osmTiles.ts, and streetLookup.ts"]
+  Services --> ExtSvc["routing.ts, geocoding.ts, wikimediaPhotos.ts, and googleMaps.ts"]
 
-  App --> UI["UI & Viewport Components (src/components/)"]
-  UI --> HUD["TopBar + RouteSidebar + TelemetryPanel + TimeWalkDock"]
-  UI --> Scene["Scene3D + ViewfinderOverlay + MobileWalkControls"]
+  App --> UI["UI and Viewport Components (src/components/)"]
+  UI --> HUD["TopBar, RouteSidebar, TelemetryPanel, and TimeWalkDock"]
+  UI --> Scene["Scene3D, ViewfinderOverlay, and MobileWalkControls"]
   Scene --> ThreeHelpers["Three.js Subsystems (src/three/)"]
-  UI --> AltViews["Map2DPanel + ArSunView + GoogleStreetViewHud"]
-  UI --> Modals["FacadePhotoModal + GoogleApiModal"]
+  UI --> AltViews["Map2DPanel, ArSunView, and GoogleStreetViewHud"]
+  UI --> Modals["FacadePhotoModal and GoogleApiModal"]
 ```
 
 ---
 
-## Module-by-Module Guide & Function Reference
+## Modules and Functions
 
-### 1. Entrypoint, Orchestration & Types
+### Entrypoint, State, and Types
 
 | Module | How It Works | Key Exports |
 |---|---|---|
-| [`src/main.tsx`](src/main.tsx) | Imports `maplibre-gl` CSS and all six layered stylesheets in cascade order (`tokens` → `base` → `layout` → `controls` → `viewfinder` → `modals`), then mounts `<App />` in React `StrictMode`. | React DOM entrypoint |
-| [`src/App.tsx`](src/App.tsx) | Central state coordinator holding active district/preset, walk schedule (`dateStr`, `startMinutes`, `minutesOfDay`, `utcOffsetMinutes`, `walkingSpeedKmh`, `canyonSettings`), stops, debounced FOSSGIS OSRM legs, `requestAnimationFrame` loops for route walkthrough playback (`~18 s`) and 24-hour solar timelapse (`78 min/s`), keyboard shortcuts, responsive mobile (`<= 920px`) drawer state, street resolution (`refreshStopStreet`), facade/stop photo handlers (`openSpotPhotos`, `handleClickFacade`, `handlePreviewStopPhotos`, `handleJumpToPhotoSpot`), and GPX/JSON I/O. | `App` (default + named) |
-| [`src/types/photowalk.ts`](src/types/photowalk.ts) | Defines shared union types and interfaces connecting components, services, and calculation engines. | `ViewMode`, `DataSourceMode`, `AtmospherePreset`, `SensorFormat`, `AspectRatioKey`, `CompositionGuide`, `SolarPhase`, `CameraSettings`, `CanyonSettings`, `RouteStop`, `RoutedLeg`, `StopSchedule`, `WalkTimeline`, `PhotowalkDistrictId`, `PhotowalkPreset`, `SunWindowMark`, `SubjectLightingRelation`, `SunTelemetry`, `SunPathSample`, `GeocodingResult`, `TileLoadStatus`, `JooChiatLandmark` |
+| [`src/main.tsx`](src/main.tsx) | This file imports MapLibre CSS and six stylesheets in cascade order (`tokens`, `base`, `layout`, `controls`, `viewfinder`, `modals`). It mounts `<App />` in React `StrictMode`. | React DOM entrypoint |
+| [`src/App.tsx`](src/App.tsx) | This component holds active district state, walk schedules, stops, canyon options, and debounced OSRM legs. It runs `requestAnimationFrame` loops for walk playback (`18 s`) and solar timelapse (`78 min/s`). It calls `refreshStopStreet` for bearings, builds photo contexts (`openSpotPhotos`, `handleClickFacade`, `handlePreviewStopPhotos`, `handleJumpToPhotoSpot`), and runs shortcuts and GPX or JSON actions. | `App` |
+| [`src/types/photowalk.ts`](src/types/photowalk.ts) | This file defines the shared TypeScript types and interfaces for components, services, and engines. | `ViewMode`, `DataSourceMode`, `AtmospherePreset`, `SensorFormat`, `AspectRatioKey`, `CompositionGuide`, `SolarPhase`, `CameraSettings`, `CanyonSettings`, `RouteStop`, `RoutedLeg`, `StopSchedule`, `WalkTimeline`, `PhotowalkDistrictId`, `PhotowalkPreset`, `SunWindowMark`, `SubjectLightingRelation`, `SunTelemetry`, `SunPathSample`, `GeocodingResult`, `TileLoadStatus`, `JooChiatLandmark` |
 
 ---
 
-### 2. Core Calculation Engines (`src/utils/`)
+### Core Calculation Engines
 
 #### [`src/utils/solar.ts`](src/utils/solar.ts)
-Wraps `suncalc` v2 (whose angles are already in degrees with azimuth clockwise from North) into local-timezone solar/lunar ephemeris calculations, photometric estimates, and Three.js directional lighting parameters.
+This module wraps `suncalc` v2 (degrees, with azimuth clockwise from North) into local solar telemetry, light estimates, and Three.js light colors.
 
-- **Sun Adapter & Date/Time Conversions:** `appSunFn` (`SunFn` adapter normalizing `suncalc` v2 azimuth), `localToUtcDate`, `localMidnightToUtcDate`, `utcDateToLocalMinutes`, `parseDateParts`, `shiftDateStr`, `formatMinutesHHMM`, `parseHHMMToMinutes`.
-- **Vector & Photographic Telemetry:**
-  - `getSunVectorEnu(azimuthDeg, altitudeDeg)` — converts azimuth/altitude to Three.js ENU unit vector (`+X=East, +Y=Up, -Z=North`).
-  - `azimuthToCardinal(deg)` — 16-point compass label (`N`, `NNE`, `NE`, …).
-  - `getSolarPhase(altitudeDeg)` — maps altitude into 7 phases (`night`, `twilight`, `blue-hour`, `golden-hour`, `soft-light`, `daylight`, `harsh-midday`).
-  - `computeColorTemperatureK(altitudeDeg, atmosphere)` & `computeEvEstimate(altitudeDeg, atmosphere)` — compute Kelvin color temperature (`2100K–9800K`) and scene EV.
-  - `computeShadowRatio(altitudeDeg)` — returns `1 / tan(altitude)` shadow multiplier (capped at `40`, or `null` near/below horizon).
-  - `getSubjectLightingRelation(sunAzimuthDeg, sunAltitudeDeg, cameraHeadingDeg)` — delegates to `describeLight()` from `facadeLight.ts`.
-  - `getSunTelemetry(...)` — aggregates sun/moon angles, sunrise/sunset/solar noon/golden/blue-hour window marks, Kelvin, EV, shadow ratio, and lighting description.
-  - `getDaySunPath(...)`, `getDailyLightGradientCss(sunTimes)` — samples a 24-hour sun arc and renders the scrubber's CSS linear gradient.
-  - `getThreeSunAppearance(altitudeDeg, atmosphere)` — outputs directional sun hex color, light intensity, ambient fill, fog color, and sky tint.
+- `appSunFn(date, lat, lng)`: This `SunFn` adapter normalizes `suncalc` v2 solar azimuth and altitude to degrees from North.
+- `localToUtcDate()`, `localMidnightToUtcDate()`, `utcDateToLocalMinutes()`, `parseDateParts()`, `shiftDateStr()`, `formatMinutesHHMM()`, and `parseHHMMToMinutes()`: These functions convert between local minutes and UTC timestamps.
+- `getSunVectorEnu(azimuthDeg, altitudeDeg)`: This function converts sky azimuth and altitude to a Three.js ENU unit vector (`+X=East, +Y=Up, -Z=North`).
+- `azimuthToCardinal(deg)`: This helper maps azimuth degrees to a 16-point compass code.
+- `getSolarPhase(altitudeDeg)`: This function classifies solar altitude into 7 phases (`night`, `twilight`, `blue-hour`, `golden-hour`, `soft-light`, `daylight`, and `harsh-midday`).
+- `computeColorTemperatureK(altitudeDeg, atmosphere)` and `computeEvEstimate(altitudeDeg, atmosphere)`: These functions calculate scene Kelvin color temperature (`2100K–9800K`) and exposure value.
+- `computeShadowRatio(altitudeDeg)`: This function calculates `1 / tan(altitude)` up to `40`, or returns `null` near the horizon.
+- `getSubjectLightingRelation(sunAzimuthDeg, sunAltitudeDeg, cameraHeadingDeg)`: This function calls `describeLight()` from [`src/utils/facadeLight.ts`](src/utils/facadeLight.ts).
+- `getSunTelemetry(...)`: This function combines sun and moon positions, solar windows, Kelvin temperature, EV estimate, shadow ratio, and camera light text.
+- `getDaySunPath(...)` and `getDailyLightGradientCss(sunTimes)`: These functions sample a 24-hour solar arc and produce the CSS linear gradient for the time scrubber.
+- `getThreeSunAppearance(altitudeDeg, atmosphere)`: This function returns directional light color, light intensity, ambient fill, fog color, and sky tint.
 
 #### [`src/utils/facadeLight.ts`](src/utils/facadeLight.ts)
-Framework-free, zero-dependency street-canyon solar engine (documented with reference adapters for both `suncalc` v1 radians-from-South and `suncalc` v2 degrees-from-North). Given an undirected street axis bearing (`[0, 180)°`), it evaluates both opposing building sides (`normalA = axis + 90°`, `normalB = axis + 270°`): for a canyon of width `canyonWidthM` and opposite row height `oppositeHeightM`, direct sunlight reaches distance `litDropM = (canyonWidthM / cosInc) * tan(altitude)` below the opposite parapet, yielding `'full'` (`shadowHeightM <= 0`), `'upper'` (partial shadow on lower floors), or `'shade'`.
+This zero-dependency module models direct sunlight and opposite-row shadows inside a street canyon. File header comments include adapters for `suncalc` v1 (radians from South) and `suncalc` v2 (degrees from North). For a street axis in `[0, 180)°`, the module evaluates both wall normals (`axis + 90°` and `axis + 270°`) with `litDropM = (canyonWidthM / cosInc) * tan(altitude)`.
 
-- `facadeLight(date, lat, lng, streetBearingDeg, sunFn, opts?)` — evaluates instantaneous state, incidence angle, shadow height, lit fraction, and primary `litFacade` for both sides.
-- `facadeWindows(localMidnightUtc, lat, lng, streetBearingDeg, sunFn, opts?)` — scans 24 hours in `stepMinutes` increments (default `5 min`) to produce contiguous `wholeFacade` and `upperFloors` `TimeWindow` ranges and formatted summaries (`"SE-facing (NW side): whole facade 09:45–15:15 · upper floors only 07:20–09:45"`).
-- `nearestStreet(lat, lng, roads, maxDistanceM = 35)` — finds the closest named road segment in local meters and computes its normalized street bearing (`[0, 180)°`).
-- `describeLight(sunAzimuthDeg, sunAltitudeDeg, cameraHeadingDeg)` — generates altitude-aware front/side/3/4/rim/backlit photography descriptions (e.g., never mentions `"long shadows"` at steep midday solar altitudes).
-- `generateStopLightSummary(facade, shadowRatio)` — produces the read-only per-stop summary showing lit facade state, shadow ratio, and which street side to stand on to keep the sun behind the camera.
-- `checkNoteLightMismatch(note, sunAltitudeDeg, arriveMinutes, solarNoonMinutes)` — flags free-text stop notes containing `"setting sun"`, `"sunrise"`, `"golden"`, or `"warm"` when arrival time contradicts the light window.
-- Helpers: `normalizeDeg360`, `normalizeStreetBearing`, `cardinal8`, `formatTimeHHMM`, `facadeStateLabel`.
+- `facadeLight(...)`: This function computes instantaneous `full`, `upper`, or `shade` states for both street walls. It returns shadow height, lit fraction, and the primary `litFacade`.
+- `facadeWindows(...)`: This function scans 24 hours in `stepMinutes` steps (`5 min` default). It returns daily `wholeFacade` windows, `upperFloors` windows, and formatted summaries.
+- `nearestStreet(lat, lng, roads, maxDistanceM = 35)`: This function finds the nearest named road segment in local meters and calculates its axis bearing in `[0, 180)°`.
+- `describeLight(sunAzimuthDeg, sunAltitudeDeg, cameraHeadingDeg)`: This function returns altitude-aware light labels so high midday sun never reports `"long shadows"`.
+- `generateStopLightSummary(facade, shadowRatio)`: This function builds a line that shows facade light state, shadow ratio, and which side puts sun behind you.
+- `checkNoteLightMismatch(note, sunAltitudeDeg, arriveMinutes, solarNoonMinutes)`: This function checks stop notes for `"setting sun"`, `"sunrise"`, `"golden"`, or `"warm"` and warns if arrival light disagrees.
+- `normalizeDeg360()`, `normalizeStreetBearing()`, `cardinal8()`, `formatTimeHHMM()`, and `facadeStateLabel()`: These helpers normalize angles and format labels.
 
 #### [`src/utils/geo.ts`](src/utils/geo.ts)
-Geodesy, Three.js local flat-earth ENU transforms (`+X=East, +Y=Up, -Z=North`), slippy-tile math, and Mapbox Vector Tile polygon topology utilities.
+This module performs geographic coordinate projections, geodesic measurements, slippy-tile math, and MVT polygon ring classification.
 
-- `latLngToEnu` / `enuToLatLng` — tangent-plane projection between WGS84 and ENU meters (round-trips within 5 cm over city scales).
-- `haversineMeters`, `bearingDeg`, `destinationLatLng` — spherical distance, initial compass bearing, and forward destination solver.
-- `latLngToTile`, `tilePixelToLatLng` — Web Mercator XYZ tile coordinate lookup and MVT extent decoding.
-- `ringSignedArea`, `classifyPolygonRings` — MVT winding-order classifier grouping clockwise outer rings with counter-clockwise courtyard hole rings.
-- `normalizeHeadingDeg`, `normalizeSigned180`, `estimateUtcOffsetMinutes`, `formatUtcOffset`.
+- `latLngToEnu(lat, lng, originLat, originLng)` and `enuToLatLng(x, z, originLat, originLng)`: These functions convert between WGS84 coordinates and local ENU meters within 5 cm over city spans.
+- `haversineMeters()`, `bearingDeg()`, and `destinationLatLng()`: These functions calculate spherical distance, initial compass bearing, and target coordinates from bearing and distance.
+- `latLngToTile(lat, lng, z)` and `tilePixelToLatLng(...)`: These functions map coordinates to Web Mercator XYZ tiles and decode MVT pixel coordinates.
+- `ringSignedArea(ring)` and `classifyPolygonRings(rings)`: These functions classify clockwise MVT outer rings and counter-clockwise interior courtyard holes.
+- `normalizeHeadingDeg()`, `normalizeSigned180()`, `estimateUtcOffsetMinutes()`, and `formatUtcOffset()`: These helpers normalize headings and format UTC offsets.
 
 #### [`src/utils/optics.ts`](src/utils/optics.ts)
-Optical sensor/lens math driving both Three.js vertical FOV (`camera.fov`) and the EVF overlay.
+This module calculates horizontal, vertical, and diagonal FOV values and viewfinder dimensions for virtual lenses.
 
-- Constants: `SENSOR_SPECS` (`full-frame` `36×24mm`, `aps-c` `23.5×15.6mm` `1.53×`, `m43` `17.3×13.0mm` `2.0×`, `smartphone` equivalent), `ASPECT_RATIO_VALUES` (`3:2`, `4:3`, `16:9`, `4:5`, `1:1`), `FOCAL_PRESETS_MM` (`14, 24, 28, 35, 50, 85, 135, 200`).
-- `computeOpticalFov(sensor, focalLengthMm, aspectRatio)` — crops active sensor dimensions to target aspect ratio and returns horizontal/vertical/diagonal FOV plus 35mm-equivalent focal length.
-- `computeViewfinderBox(containerWidth, containerHeight, aspectRatio, insets?)` — inscribes the frosted matte EVF frame inside viewport safe insets.
+- `SENSOR_SPECS`: This constant stores sensor dimensions for `full-frame`, `aps-c`, `m43`, and `smartphone`.
+- `ASPECT_RATIO_VALUES`: This constant defines camera crop ratios (`3:2`, `4:3`, `16:9`, `4:5`, and `1:1`).
+- `FOCAL_PRESETS_MM`: This constant defines quick focal lengths from `14 mm` to `200 mm`.
+- `computeOpticalFov(sensor, focalLengthMm, aspectRatio)`: This function crops the sensor area to the selected aspect ratio and calculates lens FOV angles and 35mm equivalent focal length.
+- `computeViewfinderBox(containerWidth, containerHeight, aspectRatio, insets?)`: This function fits the EVF rectangle inside viewport safe margins.
 
 #### [`src/utils/routeTimeline.ts`](src/utils/routeTimeline.ts)
-Computes monotonic stop arrival/departure schedules and serializes walks for field GPS and browser re-import.
+This module builds route arrival schedules, samples progress along footpaths, and serializes walks to GPX and JSON.
 
-- `buildWalkTimeline(...)` — accumulates stop-to-stop distances (OSRM leg distance or Haversine fallback), walk durations at `walkingSpeedKmh`, dwell times, and arrival solar phase/angles.
-- `sampleRouteAtProgress(...)` & `getStopProgress01(timeline, stopIndex)` — maps scrubber progress `[0, 1]` along leg polylines to interpolated `(lat, lng)`, walking heading, active stop index, and synchronized solar time.
-- `exportWalkToGpx`, `exportWalkToJson`, `parseWalkFromJson`, `presetToDefaultDate` — GPX 1.1 exporter (`<wpt>` + `<trkseg>`), JSON plan round-trip serializer, and local `YYYY-MM-DD` helper.
+- `buildWalkTimeline(...)`: This function sums leg distances and dwell times to compute each stop arrival time, departure time, solar phase, and sun angles.
+- `sampleRouteAtProgress(...)` and `getStopProgress01(timeline, stopIndex)`: These functions interpolate route progress (`0` to `1`) along OSRM legs. They return current coordinates, walk heading, stop index, and solar time.
+- `exportWalkToGpx()`, `exportWalkToJson()`, `parseWalkFromJson()`, and `presetToDefaultDate()`: These functions write GPX 1.1 XML, export and parse JSON plans, and format today date strings.
 
-#### [`src/utils/arProjection.ts`](src/utils/arProjection.ts) & [`src/utils/googleStreetView.ts`](src/utils/googleStreetView.ts)
-- [`src/utils/arProjection.ts`](src/utils/arProjection.ts): `projectAzAltToScreen` rotates ENU sky vectors into camera yaw/pitch NDC space; `drawArSolarOverlay` renders the optional simulated sky horizon, `+15°`–`+60°` elevation grid, cardinal markers, daily sun path curve, hourly markers, sunrise/sunset pins, route stop tags, and live sun orb onto a 2D `<canvas>` for both `ArSunView` and `GoogleStreetViewHud`.
-- [`src/utils/googleStreetView.ts`](src/utils/googleStreetView.ts): `buildGoogleMapsPanoUrl` (zero-API-key Google Maps Street View link with heading/pitch/FOV), `buildStreetViewStaticUrl` (Street View Static API URL builder), and `fovDegToStreetViewZoom`.
+#### [`src/utils/arProjection.ts`](src/utils/arProjection.ts) and [`src/utils/googleStreetView.ts`](src/utils/googleStreetView.ts)
+- [`src/utils/arProjection.ts`](src/utils/arProjection.ts): `projectAzAltToScreen()` projects sky azimuth and altitude into pixel coordinates for the camera. `drawArSolarOverlay()` draws the sky, grid lines, sun path, pins, stop tags, and sun orb on a 2D `<canvas>`.
+- [`src/utils/googleStreetView.ts`](src/utils/googleStreetView.ts): `buildGoogleMapsPanoUrl()` builds a zero-key Google Maps Street View link. `buildStreetViewStaticUrl()` builds a Street View Static API image URL, and `fovDegToStreetViewZoom()` converts horizontal FOV to panorama zoom.
 
 ---
 
-### 3. Data Catalogs (`src/data/`)
+### Data Catalogs
 
 | Module | How It Works | Key Exports |
 |---|---|---|
-| [`src/data/presets.ts`](src/data/presets.ts) | Defines curated heritage landmarks and ready-to-scout photowalk routes for Singapore's Joo Chiat & Chinatown districts with default start times, street names, `streetBearingDeg`, camera poses, focal lengths, and shot notes. | `JOO_CHIAT_LANDMARKS` (`8`), `CHINATOWN_LANDMARKS` (`10`), `SINGAPORE_LANDMARKS` (`18`), `PHOTOWALK_PRESETS` (`5` walks) |
-| [`src/data/landmarkPhotos.ts`](src/data/landmarkPhotos.ts) | Maps each of the `18` curated landmarks (`LANDMARK_PHOTO_SPOTS`, `44` curated photos total) to 3D facade pin coordinates (`pinLat`, `pinLng`, `pinHeightM`), recommended standing camera poses (`viewLat`, `viewLng`, `headingDeg`, `pitchDeg`, `focalLengthMm`), and attributed Wikimedia Commons imagery. Includes `findNearestLandmarkPhotoSpot(lat, lng, maxDistanceM = 55)` for click-on-building and stop photo matching. | `LANDMARK_PHOTO_SPOTS`, `findNearestLandmarkPhotoSpot`, `FacadePhotoItem`, `LandmarkPhotoSpot` |
+| [`src/data/presets.ts`](src/data/presets.ts) | This catalog defines `8` Joo Chiat landmarks, `10` Chinatown landmarks, and `5` Singapore routes. Each route includes start time, street bearings, headings, focal lengths, and shot notes. | `JOO_CHIAT_LANDMARKS`, `CHINATOWN_LANDMARKS`, `SINGAPORE_LANDMARKS`, `PHOTOWALK_PRESETS` |
+| [`src/data/landmarkPhotos.ts`](src/data/landmarkPhotos.ts) | This file maps all `18` landmarks (`LANDMARK_PHOTO_SPOTS`) to `44` Wikimedia Commons photos, 3D pin coordinates, pin heights, and camera vantages. `findNearestLandmarkPhotoSpot()` matches clicks within `55 m` to the closest curated spot. | `LANDMARK_PHOTO_SPOTS`, `findNearestLandmarkPhotoSpot`, `FacadePhotoItem`, `LandmarkPhotoSpot` |
 
 ---
 
-### 4. Services & External Data Streamers (`src/services/`)
+### Data and External Services
 
 | Module | How It Works | Key Exports |
 |---|---|---|
-| [`src/services/jooChiatLoader.ts`](src/services/jooChiatLoader.ts) | Fetches and caches [`public/data/joo-chiat-district.json`](public/data/joo-chiat-district.json) and [`public/data/chinatown-district.json`](public/data/chinatown-district.json) under `BASE_URL/data/`, merging footprints into batched Three.js `BufferGeometry` meshes: pitched hipped terracotta roofs for 4-corner shophouses, earcut roof caps, road/five-foot-way ribbons, parks, and instanced boulevard/park trees. Tags wall meshes with `userData.isFacadeWall = true` for click raycasting and adjusts night window/lantern emissive intensity. | `JooChiatDistrictManager` (`ensureLoaded`, `setNightGlow`, `clear`), `JOO_CHIAT_BBOX`, `CHINATOWN_BBOX`, `isInsideJooChiatBbox`, `isInsideChinatownBbox`, `getBundledDistrictAt`, `getBundledNamedRoadsAt` |
-| [`src/services/osmTiles.ts`](src/services/osmTiles.ts) | Queries OpenFreeMap TileJSON (`tiles.openfreemap.org/planet`) and streams `z14` MVT protobuf tiles (`@mapbox/vector-tile` + `pbf`) across a `3×3` desktop grid (or single compact tile inside mobile bundled districts) with LRU eviction (`MAX_CACHED_TILES = 20`). Skips footprints inside bundled district bboxes so heritage geometry never doubles, extrudes courtyards via `classifyPolygonRings` + `earcut`, and builds an offline procedural skyline fallback if network fetches fail. | `OsmCityTileManager` (`updateCenter`, `setNightGlow`, `resetOrigin`, `clearAll`), `getOpenFreeMapTileTemplate` |
-| [`src/services/streetLookup.ts`](src/services/streetLookup.ts) | Resolves a route stop's nearest street name and `[0, 180)°` street axis bearing (`<= 35 m`) in three fallback tiers: (1) bundled heritage district road geometries, (2) cached OpenFreeMap `z14` `transportation_name`/`transportation` vector tiles, and (3) normalized camera heading fallback. | `resolveStopStreet`, `ResolvedStopStreet` |
-| [`src/services/routing.ts`](src/services/routing.ts) | Fetches real pedestrian footpath legs per stop pair from FOSSGIS OSRM (`routing.openstreetmap.de/routed-foot`), caches GeoJSON geometries in memory by rounded stop coordinates, and falls back smoothly to straight-line Haversine segments when offline or rate-limited. | `fetchPedestrianRouteLegs` |
-| [`src/services/geocoding.ts`](src/services/geocoding.ts) | Queries OpenStreetMap Nominatim (`format=jsonv2`, limit `6`) for arbitrary global places and estimates local UTC timezone offset from longitude. | `searchLocations` |
-| [`src/services/wikimediaPhotos.ts`](src/services/wikimediaPhotos.ts) | Queries Wikimedia Commons CORS API (`action=query&generator=geosearch`, clamped `40–500 m`, default `160 m`) for nearby geotagged photography, strips HTML metadata tags, filters to raster formats (`.jpg`, `.jpeg`, `.png`, `.webp`), deduplicates against curated URLs, sorts by distance, and caches up to 8 photos per grid cell. | `fetchNearbyCommonsPhotos`, `parseCommonsGeosearchResponse` |
-| [`src/services/googleMaps.ts`](src/services/googleMaps.ts) | Stores optional user-supplied Google Maps Platform API keys exclusively in `localStorage` and lazily injects the Maps JS SDK script when Street View HUD is active. | `getStoredGoogleApiKey`, `saveGoogleApiKey`, `loadGoogleMapsScript` |
+| [`src/services/jooChiatLoader.ts`](src/services/jooChiatLoader.ts) | This service gets [`public/data/joo-chiat-district.json`](public/data/joo-chiat-district.json) and [`public/data/chinatown-district.json`](public/data/chinatown-district.json) and builds batched Three.js meshes. It generates hipped shophouse roofs, flat caps, roads, parks, and trees, tags walls with `userData.isFacadeWall`, and sets dusk lantern glow. | `JooChiatDistrictManager` (`ensureLoaded`, `setNightGlow`, `clear`), `JOO_CHIAT_BBOX`, `CHINATOWN_BBOX`, `isInsideJooChiatBbox`, `isInsideChinatownBbox`, `getBundledDistrictAt`, `getBundledNamedRoadsAt` |
+| [`src/services/osmTiles.ts`](src/services/osmTiles.ts) | This manager gets OpenFreeMap `z14` MVT tiles with LRU cache eviction (`20` tiles max). It loads a `3×3` grid on desktop or `1` tile on mobile inside bundled districts. The manager skips bundled district shapes, builds terrain and courtyard buildings, and draws a fallback skyline offline. | `OsmCityTileManager` (`updateCenter`, `setNightGlow`, `resetOrigin`, `clearAll`), `getOpenFreeMapTileTemplate` |
+| [`src/services/streetLookup.ts`](src/services/streetLookup.ts) | This service finds the closest street name and `[0, 180)°` axis bearing within `35 m` via `nearestStreet()`. It checks bundled district roads first, OpenFreeMap `z14` tiles second, and camera heading third. | `resolveStopStreet`, `ResolvedStopStreet` |
+| [`src/services/routing.ts`](src/services/routing.ts) | This service requests pedestrian paths per stop leg from FOSSGIS OSRM (`routing.openstreetmap.de/routed-foot`) and caches GeoJSON coordinates in memory. If OSRM fails or limits requests, it returns straight Haversine segments. | `fetchPedestrianRouteLegs` |
+| [`src/services/geocoding.ts`](src/services/geocoding.ts) | This service requests up to 6 location matches from OpenStreetMap Nominatim (`format=jsonv2`) and estimates local UTC offset from longitude. | `searchLocations` |
+| [`src/services/wikimediaPhotos.ts`](src/services/wikimediaPhotos.ts) | This service requests raster photos within `40–500 m` (`160 m` default) from the Wikimedia Commons API and caches `8` results per cell. `parseCommonsGeosearchResponse()` strips HTML metadata, removes curated duplicates, and sorts by distance. | `fetchNearbyCommonsPhotos`, `parseCommonsGeosearchResponse` |
+| [`src/services/googleMaps.ts`](src/services/googleMaps.ts) | This module stores optional Google Maps Platform API keys in browser `localStorage` and injects the Maps JS SDK script when `GoogleStreetViewHud` opens. | `getStoredGoogleApiKey`, `saveGoogleApiKey`, `loadGoogleMapsScript` |
 
 ---
 
-### 5. Three.js Subsystems (`src/three/`)
+### Three.js Subsystems
 
 | Module | How It Works | Key Exports |
 |---|---|---|
-| [`src/three/facadeTextures.ts`](src/three/facadeTextures.ts) | Procedurally paints and caches reusable 512×512 HTML5 Canvas textures (albedo, roughness, night emissive): a modern 8×5 glass-mullion grid (repeating every 16 m with glossy glass roughness) and a 3-bay Peranakan/Chinatown shophouse texture (upper louvered shutters + fanlight transoms, mid spandrel frieze, recessed five-foot-way arches, timber doors, and warm dusk hanging lantern glow). | `getArchitecturalTextures`, `getShophouseTextures`, `ArchitecturalTextures` |
-| [`src/three/sunDome.ts`](src/three/sunDome.ts) | Renders the Three.js PhotoPills 3D Sun Dome centered on the camera focus: a `220 m` sky sun-path arc colored by phase, sun orb + billboard halo + dashed incident ray, a `38 m` aerial ground compass with cardinal sprites and live azimuth/sunrise/sunset/shadow rays, plus a `62 m` horizontal/volumetric camera FOV cone in Aerial view. | `SunDomeController` (`update`, `dispose`) |
-| [`src/three/google3dTiles.ts`](src/three/google3dTiles.ts) | Lazily imports `3d-tiles-renderer`, `GoogleCloudAuthPlugin`, `GLTFExtensionsPlugin` (with Draco decoder), and `ReorientationPlugin` to align Google Photorealistic 3D Tiles into the ENU coordinate system and enable shadow casting/receiving on streamed meshes. | `Google3DTilesController` (`enable`, `update`, `dispose`) |
+| [`src/three/facadeTextures.ts`](src/three/facadeTextures.ts) | This module paints and caches 512×512 Canvas albedo, roughness, and dusk emissive textures. It builds an 8×5 glass-mullion grid for modern towers and a 3-bay facade with wood shutters, five-foot-way arches, and lantern glow for heritage shophouses. | `getArchitecturalTextures`, `getShophouseTextures`, `ArchitecturalTextures` |
+| [`src/three/sunDome.ts`](src/three/sunDome.ts) | This controller builds a `220 m` 3D sky sun path, sun orb, halo, and incident ray centered on the camera target. In Aerial mode, it also shows a `38 m` ground compass and a `62 m` green camera FOV cone. | `SunDomeController` (`update`, `dispose`) |
+| [`src/three/google3dTiles.ts`](src/three/google3dTiles.ts) | This controller loads `3d-tiles-renderer` plugins (`GoogleCloudAuthPlugin`, `GLTFExtensionsPlugin` with Draco, and `ReorientationPlugin`) on demand. It aligns Google Photorealistic 3D Tiles into ENU space and enables mesh shadows. | `Google3DTilesController` (`enable`, `update`, `dispose`) |
 
 ---
 
-### 6. UI & Viewport Components (`src/components/`)
+### User Interface and Viewport Components
 
-- [`src/components/Scene3D.tsx`](src/components/Scene3D.tsx): Primary WebGL viewport powered by Three.js render-on-demand loop:
-  - Atmospheric physical `Sky` + starfield, hemisphere fill, moonlight fill, and snapped directional sun shadow rig (`±105 m` street / `±420 m` aerial frustum, `1024px` mobile / `2048px` desktop PCF shadow maps).
-  - First-person look, two-finger pinch focal zoom, scroll-wheel focal zoom, WASD/arrow & virtual-thumbpad movement, and double-click/double-tap ground stepping (`Street` / `VR`), plus damped `OrbitControls` (`Aerial`).
-  - Raycasted click picking on route stop beacons and building facades (`userData.isFacadeWall`), dual-width route ribbons, and side-by-side stereoscopic `VR 360°` / WebXR `immersive-vr` presentation.
-  - **3D Holographic Photo Waypoints:** Combines 3D cyan/gold emitter cones (`THREE.ConeGeometry`) and double ground rings (`photoPinsGroup`) with screen-projected DOM buttons (`.scene-photo-ping`) using progressive LOD — promoting selected or nearby spots (up to `1` on mobile / `2` on desktop within `145 m` street or `380 m` aerial and `sy >= 218/228`) to full `.is-holo` preview screens (`"REAL VIEW"`, `"Tap to open ↗"`, angle dots, tapered projection beam with clamped `--beam-offset`), downgrading farther markers to compact pills or dots, and culling overlapping rectangles.
-- [`src/components/FacadePhotoModal.tsx`](src/components/FacadePhotoModal.tsx): Floating opaque (`#0e1117`) gallery card (draggable & expandable on desktop; bottom sheet on mobile) combining curated landmark photos and live Wikimedia Commons nearby results with thumbnail carousel, attribution, *"Go to Vantage"* camera jump, and *"Street View"* link.
-- [`src/components/RouteSidebar.tsx`](src/components/RouteSidebar.tsx): Left itinerary drawer with neighborhood switcher, route selector, schedule inputs (date, start time, timezone, walking speed, sun sync), interactive stop cards (street name & axis bearing, daily `facadeWindows` + arrival `facadeLight` highlight, `generateStopLightSummary`, `checkNoteLightMismatch` warnings, dwell stepper, photo preview, save-framing, reorder/delete), and GPX/JSON import/export.
-- [`src/components/TelemetryPanel.tsx`](src/components/TelemetryPanel.tsx): Right *Light & Optics* drawer displaying solar azimuth/altitude/Kelvin/EV, 10 m building shadow cast multiplier, Sun-vs-Camera compass with `describeLight()`, sky atmosphere chips, clickable solar window jumps, *Street Canyon* sliders (`8–20 m` width, `6–20 m` opposite height, live `H/W`), and *Virtual Camera* controls (EVF/sun-arc/photo-pin switches, sensor format, `14–200mm` focal length, aspect ratio, composition guide, eye height).
-- [`src/components/TimeWalkDock.tsx`](src/components/TimeWalkDock.tsx): Bottom simulation dock combining route progress playback/scrubber (with stop markers) and the 24-hour gradient light-band scrubber (with sunrise, solar noon, and sunset ticks), solar timelapse toggle, date stepper, and solstice/equinox quick buttons.
-- [`src/components/TopBar.tsx`](src/components/TopBar.tsx): Header bar housing drawer toggles, Joo Chiat / Chinatown selector, landmark + Nominatim global search, 5-mode view switcher (`3D Street`, `3D Aerial`, `Split Map`, `AR Sun`, `VR 360°`), *Walks* & *Quick-Jump Hotspots* popover, and layer source trigger.
-- [`src/components/Map2DPanel.tsx`](src/components/Map2DPanel.tsx): Persistent MapLibre GL 2D panel (PiP corner or Split Map; unmounted when hidden on mobile) over OpenFreeMap dark vector tiles rendering the walking route, PhotoPills sun/sunrise/sunset/shadow rays, live camera FOV wedge, clickable district landmarks, draggable numbered stop markers, and *Drop Stop* click placement.
-- [`src/components/ViewfinderOverlay.tsx`](src/components/ViewfinderOverlay.tsx): Inscribed aspect-ratio EVF overlay with corner brackets, Rule of Thirds / Golden / Level guides, center horizon pitch indicator, scrolling top compass tape + sun diamond, and optical readout strip.
-- [`src/components/ArSunView.tsx`](src/components/ArSunView.tsx): Live rear `getUserMedia` camera or simulated sky AR stage with `deviceorientationabsolute` / iOS `webkitCompassHeading` compass lock, GPS positioning, drag aiming, and `drawArSolarOverlay`.
-- [`src/components/MobileWalkControls.tsx`](src/components/MobileWalkControls.tsx): Touch-only (`<= 920px`) left virtual thumbpad (continuous walk vector or quick flick to step `6 m`) and right action rail (`±10mm` focal zoom, `24/35/50/85mm` cycle, Split Map toggle).
-- [`src/components/GoogleApiModal.tsx`](src/components/GoogleApiModal.tsx): Layer selector modal for switching between default `OSM 3D`, `Google Photorealistic 3D Tiles`, and `Google Street View + Sun Path HUD`, backed by an optional key saved in `localStorage`.
-- [`src/components/GoogleStreetViewHud.tsx`](src/components/GoogleStreetViewHud.tsx): Synced 360° `StreetViewPanorama` overlaid with the transparent `drawArSolarOverlay` canvas and toggleable golden/blue-hour color grading.
+- [`src/components/Scene3D.tsx`](src/components/Scene3D.tsx): This component runs a render-on-demand WebGL loop with `Sky`, stars, and snapped shadow frustums. Street frustums span `±105 m`, and aerial frustums span `±420 m` (`1024px` mobile, `2048px` desktop). Users can drag to look, zoom, walk via WASD, click buildings, or enter stereoscopic VR and WebXR mode. In `photoPinsGroup`, it draws 3D emitter cones and ground rings. It projects `.scene-photo-ping` buttons with overlap removal and at most `1` `.is-holo` card on mobile or `2` on desktop.
+- [`src/components/FacadePhotoModal.tsx`](src/components/FacadePhotoModal.tsx): This component draws a solid `#0e1117` photo card (`#facade-photo-card`). Desktop users can drag or expand the card, and mobile users see a bottom sheet. It combines curated and nearby Wikimedia photos and shows photo credits. Users can move the 3D camera via **Go to Vantage** or open Google Maps Street View.
+- [`src/components/RouteSidebar.tsx`](src/components/RouteSidebar.tsx): This left drawer selects districts, presets, date, start time, timezone, walk speed, and sun sync. Each stop card shows street name, street bearing, `facadeWindows`, `facadeLight` state, and `generateStopLightSummary`. Cards also show `checkNoteLightMismatch` alerts, dwell buttons, photo buttons, pose save, reorder actions, and GPX or JSON actions.
+- [`src/components/TelemetryPanel.tsx`](src/components/TelemetryPanel.tsx): This right **Light & Optics** drawer shows azimuth, altitude, Kelvin, EV, and shadow ratios. It includes sky atmosphere choices, solar window jumps, and an SVG compass with `describeLight()`. It holds **Street Canyon** sliders (`8–20 m` width, `6–20 m` height, live `H/W`). The **Virtual Camera** section sets lens focal length (`14–200mm`), sensors, crops, guides, EVF, sun arc, photo pins, and eye height.
+- [`src/components/TimeWalkDock.tsx`](src/components/TimeWalkDock.tsx): This bottom dock pairs the route progress slider and stop markers with a 24-hour gradient solar slider. It includes sunrise, noon, and sunset ticks, walk and solar play buttons, date controls, and solstice or equinox buttons.
+- [`src/components/TopBar.tsx`](src/components/TopBar.tsx): This top header holds drawer buttons, district buttons (`Joo Chiat` and `Chinatown`), and unified search. It also holds 5 view tabs, a **Walks** menu, and the layer button.
+- [`src/components/Map2DPanel.tsx`](src/components/Map2DPanel.tsx): This MapLibre GL 2D panel uses OpenFreeMap dark tiles to draw routes, PhotoPills rays, and FOV wedges. It also draws landmarks, draggable stop markers, and **Drop Stop** points. On mobile screens, the app unmounts this panel when hidden to save GPU memory.
+- [`src/components/ViewfinderOverlay.tsx`](src/components/ViewfinderOverlay.tsx): This EVF overlay draws dark aspect bars, corner brackets, and Thirds, Golden, or Level guides. It also shows a center pitch gauge, a compass tape, and an optical strip.
+- [`src/components/ArSunView.tsx`](src/components/ArSunView.tsx): This AR view combines a rear `getUserMedia` video feed (or simulated sky) with `drawArSolarOverlay`. It reads `deviceorientationabsolute` or `webkitCompassHeading` compass data, GPS coordinates, and touch drag input.
+- [`src/components/MobileWalkControls.tsx`](src/components/MobileWalkControls.tsx): On touch screens (`<= 920px`), this component draws a left thumbpad for continuous movement or quick 6 m step flicks. It also draws a right rail for `±10mm` zoom, `24/35/50/85mm` focal steps, and Split Map selection.
+- [`src/components/GoogleApiModal.tsx`](src/components/GoogleApiModal.tsx): This modal switches between default `OSM 3D`, `Google Photorealistic 3D Tiles`, and `Google Street View + Sun Path HUD`, and saves an optional API key in browser `localStorage`.
+- [`src/components/GoogleStreetViewHud.tsx`](src/components/GoogleStreetViewHud.tsx): This component embeds a Google `StreetViewPanorama` synced to walker position and look angles. It places a transparent `drawArSolarOverlay` canvas above the panorama and switches golden or blue-hour tint filters on or off.
 
 ---
 
-### 7. Stylesheets, Data Scripts, Tests & Build Config
+### Stylesheets, Scripts, Tests, and Build Configuration
 
-| File | Purpose |
+| File | How It Works |
 |---|---|
-| [`src/styles/tokens.css`](src/styles/tokens.css) | CSS custom properties for dark optical palette, semantic colors (`--accent-gold`, `--accent-teal`, `--accent-blue`, `--accent-coral`), glass surfaces, font stacks, and corner radii. |
-| [`src/styles/base.css`](src/styles/base.css) | Global box-sizing, full-bleed `#root` viewport, scrollbar styling (`.hud-scroll`), and `.hud-panel` surface chrome. |
-| [`src/styles/layout.css`](src/styles/layout.css) | `.app-shell` grid/panel layout, TopBar placement, floating collapsible sidebars, bottom TimeWalkDock, Split Map transitions, and `@media (max-width: 920px)` mobile drawer sheets & short-landscape adjustments. |
-| [`src/styles/controls.css`](src/styles/controls.css) | UI controls, stop & facade cards, `@keyframes holoSweep`, `.scene-photo-ping` holographic screens & compact pills, opaque `#facade-photo-card` overrides, and mobile walk thumbpad / rail styles. |
-| [`src/styles/viewfinder.css`](src/styles/viewfinder.css) | Optical EVF letterboxing matte (`.evf-matte`), framing box corners, compass tape, and bottom optical telemetry strip. |
-| [`src/styles/modals.css`](src/styles/modals.css) | Dropdown menus, presets popover, AR Sun controls, Street View HUD banner, Google API modal, and toast notification banner. |
-| [`scripts/build-joo-chiat-data.mjs`](scripts/build-joo-chiat-data.mjs) | Fetches OpenStreetMap API v0.6 across 4 Joo Chiat quadrants, parses building heights/levels, assigns Peranakan pastel palettes & terracotta roofs to heritage street shophouses, extracts named roads/footways/parks, and writes [`public/data/joo-chiat-district.json`](public/data/joo-chiat-district.json). |
-| [`scripts/build-chinatown-data.mjs`](scripts/build-chinatown-data.mjs) | Fetches Chinatown OSM data with recursive tile subdivision on `400`/`429`/`5xx` API responses, applies heritage shophouse & temple classification rules, extracts named roads/parks, and writes [`public/data/chinatown-district.json`](public/data/chinatown-district.json). |
-| [`src/utils/__tests__/engines.test.ts`](src/utils/__tests__/engines.test.ts) | 20 Vitest unit tests covering ENU projection round-trip accuracy, MVT ring classification, Joo Chiat solar ephemeris, 35mm optical FOV, bundled district dataset counts, Koon Seng Rd (`54°`, `23 Jan 2027` UTC+8) facade windows & `18:49` shade check, `nearestStreet()` (`<= 35 m`), altitude-aware `describeLight()`, `checkNoteLightMismatch()`, Street View URL helpers, curated photo spot integrity, and Wikimedia geosearch parsing. |
-| [`vite.config.ts`](vite.config.ts) | Sets `base: '/photowalkplanner/'` on `build`, `'/'` on `dev`, and binds dev/preview servers to port `5188` (`host: true`, `allowedHosts: true`). |
-| [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) | Runs `npm ci`, `npm test && npm run build`, uploads `./dist`, and deploys to GitHub Pages on pushes to `main`. |
+| [`src/styles/tokens.css`](src/styles/tokens.css) | This file defines CSS variables for dark optical surfaces, gold, teal, blue, and coral accents, fonts, and corner radii. |
+| [`src/styles/base.css`](src/styles/base.css) | This file sets global `box-sizing`, full-viewport `#root` rules, `.hud-scroll` bars, and `.hud-panel` glass styles. |
+| [`src/styles/layout.css`](src/styles/layout.css) | This file defines `.app-shell` grid geometry, collapsible sidebars, bottom dock rules, Split Map transitions, and `@media (max-width: 920px)` mobile sheets. |
+| [`src/styles/controls.css`](src/styles/controls.css) | This file styles stop cards, facade windows, `@keyframes holoSweep`, `.scene-photo-ping` hologram cards, compact pills, opaque `#facade-photo-card` surfaces, and mobile walk thumbpads. |
+| [`src/styles/viewfinder.css`](src/styles/viewfinder.css) | This file styles `.evf-matte` aspect bars, corner brackets, the compass tape, and the bottom optical readout bar. |
+| [`src/styles/modals.css`](src/styles/modals.css) | This file styles search menus, the **Walks** popover, AR controls, Street View banners, the Google API modal, and toast messages. |
+| [`scripts/build-joo-chiat-data.mjs`](scripts/build-joo-chiat-data.mjs) | This Node script gets 4 Joo Chiat quadrants from OpenStreetMap API v0.6 and classifies shophouses, temples, and modern buildings. It assigns pastel colors and road names, then writes [`public/data/joo-chiat-district.json`](public/data/joo-chiat-district.json). |
+| [`scripts/build-chinatown-data.mjs`](scripts/build-chinatown-data.mjs) | This Node script gets Chinatown OSM data and splits boxes if rate limits occur. It classifies buildings, extracts named roads and parks, and writes [`public/data/chinatown-district.json`](public/data/chinatown-district.json). |
+| [`src/utils/__tests__/engines.test.ts`](src/utils/__tests__/engines.test.ts) | This Vitest suite runs 20 unit tests across solar, geo, optics, timeline, district JSON, Koon Seng facade windows (`23 Jan 2027`), and `nearestStreet()`. It also tests `describeLight()`, `checkNoteLightMismatch()`, Street View links, curated photos, and the Wikimedia geosearch parser. |
+| [`vite.config.ts`](vite.config.ts) | This config sets `base` to `'/photowalkplanner/'` on build and `'/'` on dev, and binds port `5188`. |
+| [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) | This GitHub Actions file installs dependencies, runs `npm test && npm run build`, and deploys `./dist` to GitHub Pages on each push to `main`. |
 
 ---
 
-## Controls & Keyboard Shortcuts
+## How to Operate PhotoWalk Planner
 
-### Desktop
-- `1`–`5`: Switch view modes (`3D Street`, `3D Aerial`, `Split Map`, `AR Sun`, `VR 360°`)
-- `Space`: Play / pause 24-hour solar timelapse
-- `V`: Toggle Virtual Camera EVF overlay
-- `[` / `]`: Jump to previous / next photowalk stop
-- `W` / `A` / `S` / `D` or Arrow keys: Walk in `3D Street` / `VR 360°` mode
-- **Mouse drag / scroll / double-click:** Drag to look (or orbit in `3D Aerial`), scroll wheel to adjust focal length (`14–200mm`), double-click ground to step toward a spot, click holographic waypoint screens or building facades to open real reference photos.
+### Desktop Procedures
 
-### Mobile & Android Touch
-- **Left Walk Thumbpad:** Drag continuously to walk along street level, or flick quickly to step `6 m`.
-- **Viewport Gestures:** 1-finger drag to look around, 2-finger pinch to zoom focal length, double-tap ground to step forward, tap holographic photo previews or buildings to open `#facade-photo-card`.
-- **Right Quick Rail:** Step focal length (`±10mm`), cycle `24 / 35 / 50 / 85mm`, or toggle Split Map.
+1. Open PhotoWalk Planner in a desktop browser.
+2. Click `Joo Chiat` or `Chinatown` in the top bar to switch districts.
+3. Click a walk stop card in the left drawer to move the camera to that vantage point.
+4. Press `1` through `5` to select `3D Street`, `3D Aerial`, `Split Map`, `AR Sun`, or `VR 360°`.
+5. Drag across the 3D scene to look around in `3D Street` mode, or to orbit in `3D Aerial` mode.
+6. Scroll the mouse wheel to change lens focal length between `14 mm` and `200 mm`.
+7. Press the arrow keys or WASD keys to walk in `3D Street` or `VR 360°` mode.
+8. Double-click the ground in `3D Street` mode to step toward that point.
+9. Click any hologram photo screen or building facade to open `#facade-photo-card` and see real photos.
+10. Press `[` or `]` to jump to the previous or next walk stop.
+11. Press `V` to turn the Virtual Camera EVF overlay on or off.
+12. Press `Space` to start or pause the 24-hour solar timelapse.
+
+### Mobile and Android Touch Procedures
+
+1. Drag the left **WALK** thumbpad in any direction to walk at street level.
+2. Flick the left **WALK** thumbpad quickly to step `6 m` in that direction.
+3. Drag with 1 finger on the 3D scene to look around.
+4. Pinch with 2 fingers on the 3D scene to zoom lens focal length.
+5. Double-tap the ground to step forward in `3D Street` mode.
+6. Tap any hologram preview card or building facade to open `#facade-photo-card`.
+7. Tap `+` or `-` on the right action rail to change focal length.
+8. Tap the center focal button on the right rail to cycle `24`, `35`, `50`, and `85 mm`.
+9. Tap the map button on the right rail to open `Split Map`.
 
 ---
 
-## Development, Data Refresh & Deployment
+## How to Install, Test, and Refresh Data
+
+1. Install project dependencies from the repository root:
 
 ```bash
 npm install
-npm run dev      # Start Vite development server (port 5188)
-npm test         # Run Vitest unit tests (20 tests)
-npm run lint     # Run oxlint across src/
-npm run build    # TypeScript check (tsc -b) + production bundle -> dist/
-npm run preview  # Preview production build locally on port 5188
+```
 
-# Optional: refresh bundled OpenStreetMap district JSON datasets
+2. If you want to start the local Vite server on port `5188`, run:
+
+```bash
+npm run dev
+```
+
+3. Run the 20 unit tests, `oxlint`, and production build checks:
+
+```bash
+npm test
+npm run lint
+npm run build
+```
+
+4. If you want to test the production bundle locally on port `5188`, run:
+
+```bash
+npm run preview
+```
+
+5. If you want to refresh the bundled OpenStreetMap district files from OpenStreetMap API v0.6, run:
+
+```bash
 node scripts/build-joo-chiat-data.mjs
 node scripts/build-chinatown-data.mjs
 ```
 
-Pushes to `main` automatically run `npm test && npm run build` and publish `./dist` to GitHub Pages via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml).
+> **NOTE:** Every push to the `main` branch triggers [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) and updates the live GitHub Pages site automatically.
